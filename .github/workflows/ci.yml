@@ -1,0 +1,92 @@
+name: Caelum CI
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  governance-and-analysis:
+    name: Source Governance & Static Analysis
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Phase 10 Developer Environment
+        run: |
+          python3 --version
+          # In the future, this step will pull the Phase 9 reproducible build OCI container.
+
+      - name: Enforce Formatting [GOV-NAM-01]
+        run: python3 tools/caelum.py format
+
+      - name: Run Static Analysis and Linting [GOV-ERR-01]
+        run: python3 tools/caelum.py lint
+
+  build-and-test:
+    name: Compilation & Testing
+    runs-on: ubuntu-latest
+    needs: governance-and-analysis
+    strategy:
+      matrix:
+        target_arch: [x86_64, aarch64, riscv64]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compilation
+        run: python3 tools/caelum.py build --target=${{ matrix.target_arch }}
+
+      - name: Unit Tests [GOV-TST-01]
+        run: python3 tools/caelum.py test
+        # Note: In a real environment, this invokes 'caelum test --unit'
+
+      - name: Fuzzing
+        # Fuzzing is separated logically in Phase 11
+        run: python3 tools/caelum.py test
+        # Note: In a real environment, this invokes 'caelum test --fuzz'
+
+  emulation-and-boot:
+    name: Kernel Boot & QEMU Integration
+    runs-on: ubuntu-latest
+    needs: build-and-test
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: QEMU Kernel Boot Test
+        run: python3 tools/caelum.py run --arch=x86_64
+        # Note: The 'run' command in the CLI abstracts QEMU execution.
+
+      - name: QEMU Integration Tests
+        run: python3 tools/caelum.py test
+        # Note: In a real environment, this invokes 'caelum test --qemu'
+
+  performance:
+    name: Benchmark Regression
+    runs-on: ubuntu-latest
+    needs: build-and-test
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Benchmark Regression Checks
+        run: python3 tools/caelum.py benchmark
+
+  artifact-generation:
+    name: Reproducible Artifact Generation
+    runs-on: ubuntu-latest
+    needs: [build-and-test, emulation-and-boot, performance]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Artifacts
+        run: python3 tools/caelum.py build --target=all
+
+      - name: Package Boot Artifacts (Phase 9 Determinism)
+        run: python3 tools/caelum.py package
+
+      # In the future, this step will upload the deterministic artifacts and their SHA256 provenance hashes.

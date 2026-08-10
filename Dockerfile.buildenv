@@ -1,0 +1,18 @@
+FROM debian:bookworm-slim
+
+RUN apt-get update && apt-get install -y \
+    clang \
+    lld \
+    xorriso \
+    mtools \
+    qemu-system-x86 \
+    git \
+    make \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /caelum
+COPY . /caelum/
+
+RUN chmod +x build.sh
+CMD ["./build.sh"]

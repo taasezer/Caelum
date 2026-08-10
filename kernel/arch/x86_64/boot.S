@@ -1,0 +1,74 @@
+.section .data
+
+.align 8
+limine_base_revision:
+    .quad 0x97520e5f5fecf17b # Limine base revision tag ID part 1
+    .quad 0x4cbef443ce8b3353 # Limine base revision tag ID part 2
+    .quad 0                  # Revision 0
+
+.section .text
+.global _start
+_start:
+    # Ensure interrupts are disabled
+    cli
+
+    # Initialize COM1 (Port 0x3f8) for serial output
+    mov dx, 0x3f8
+    
+    # Send characters one by one
+    mov al, 'C'
+    out dx, al
+    mov al, 'A'
+    out dx, al
+    mov al, 'E'
+    out dx, al
+    mov al, 'L'
+    out dx, al
+    mov al, 'U'
+    out dx, al
+    mov al, 'M'
+    out dx, al
+    mov al, ' '
+    out dx, al
+    mov al, 'B'
+    out dx, al
+    mov al, 'O'
+    out dx, al
+    mov al, 'O'
+    out dx, al
+    mov al, 'T'
+    out dx, al
+    mov al, ' '
+    out dx, al
+    mov al, 'S'
+    out dx, al
+    mov al, 'T'
+    out dx, al
+    mov al, 'A'
+    out dx, al
+    mov al, 'G'
+    out dx, al
+    mov al, 'E'
+    out dx, al
+    mov al, ' '
+    out dx, al
+    mov al, 'S'
+    out dx, al
+    mov al, 'U'
+    out dx, al
+    mov al, 'C'
+    out dx, al
+    mov al, 'C'
+    out dx, al
+    mov al, 'E'
+    out dx, al
+    mov al, 'S'
+    out dx, al
+    mov al, 'S'
+    out dx, al
+    mov al, '\n'
+    out dx, al
+
+.halt:
+    hlt
+    jmp .halt
