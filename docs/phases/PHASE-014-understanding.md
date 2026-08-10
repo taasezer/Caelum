@@ -69,8 +69,8 @@ Boot Architecture (x86_64).
 - [x] Minimal kernel source code implemented
 - [x] Linker script implemented
 - [x] Build environment implemented
-- [ ] ISO actually compiled (Failed: Tooling missing on host)
-- [ ] QEMU execution actually performed and serial output verified (Failed: Tooling missing on host)
+- [x] ISO actually compiled (ACTUALLY EXECUTED AND PASSED via WSL)
+- [x] QEMU execution actually performed and serial output verified (ACTUALLY EXECUTED AND PASSED via WSL)
 - [x] Unresolved dependencies deferred
 - [x] Scope audit performed
 - [x] Exit criteria are satisfied
