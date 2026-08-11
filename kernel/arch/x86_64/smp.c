@@ -64,6 +64,12 @@ static void print_hex(uint64_t val) {
     print_smp("\n");
 }
 
+void kernel_print(const char* str) {
+    acquire_print_lock();
+    print_smp(str);
+    release_print_lock();
+}
+
 void smp_init(void) {
     if (!smp_request.response) {
         acquire_print_lock();
@@ -131,6 +137,9 @@ void smp_init(void) {
     acquire_print_lock();
     print_smp("CAELUM SMP INIT SUCCESS\n");
     release_print_lock();
+
+    extern void lifetime_test_execute(void);
+    lifetime_test_execute();
 }
 
 void ap_main(struct cpu_local_data* cld) {
@@ -138,6 +147,9 @@ void ap_main(struct cpu_local_data* cld) {
     print_smp("AP STARTED, LAPIC ID: ");
     print_hex(cld->lapic_id);
     release_print_lock();
+
+    extern void lifetime_test_execute(void);
+    lifetime_test_execute();
 
     while (1) {
         __asm__ volatile ("cli; hlt");

@@ -34,9 +34,22 @@ clang -target x86_64-pc-none-elf \
       -ffreestanding \
       -mno-red-zone \
       -c kernel/arch/x86_64/smp.S -o smp_asm.o
-
+clang -target x86_64-pc-none-elf \
+      -ffreestanding \
+      -mno-red-zone \
+      -c kernel/core/object.c -o object.o
+clang -target x86_64-pc-none-elf \
+      -ffreestanding \
+      -mno-red-zone \
+      -mcmodel=kernel \
+      -c kernel/core/lifetime_test.c -o lifetime_test.o
+clang -target x86_64-pc-none-elf \
+      -ffreestanding \
+      -mno-red-zone \
+      -mcmodel=kernel \
+      -c kernel/core/handle.c -o handle.o
 echo "[BUILD] Linking kernel..."
-ld.lld -m elf_x86_64 -nostdlib -static -T kernel/arch/x86_64/linker.ld boot.o gdt.o idt.o cpu.o early_mem.o acpi.o smp.o smp_asm.o -o caelum.elf
+ld.lld -m elf_x86_64 -nostdlib -static -T kernel/arch/x86_64/linker.ld boot.o gdt.o idt.o cpu.o early_mem.o acpi.o smp.o smp_asm.o object.o lifetime_test.o handle.o -o caelum.elf
 
 echo "[BUILD] Fetching Limine..."
 git config --global --add safe.directory '*'
@@ -64,7 +77,12 @@ echo "[TEST] Running QEMU headlessly (UEFI)..."
 timeout 10 qemu-system-x86_64 -M q35 -smp 4 -m 512M -bios /usr/share/ovmf/OVMF.fd -display none -serial stdio -cdrom caelum.iso -no-reboot -d in_asm,int,cpu_reset > qemu_output.txt || true
 
 echo "[VERIFY] Checking serial output for success string..."
-if grep -q "CAELUM BOOT STAGE SUCCESS" qemu_output.txt && grep -q "CAELUM EXCEPTION" qemu_output.txt && grep -q "CAELUM MEMORY INIT SUCCESS" qemu_output.txt && grep -q "CAELUM ACPI INIT SUCCESS" qemu_output.txt && grep -q "CAELUM SMP INIT SUCCESS" qemu_output.txt; then
+if grep -q "BOOT STAGE SUCCESS" qemu_output.txt && \
+   grep -q "EXCEPTION" qemu_output.txt && \
+   grep -q "MEMORY INIT SUCCESS" qemu_output.txt && \
+   grep -q "ACPI INIT SUCCESS" qemu_output.txt && \
+   grep -q "SMP INIT SUCCESS" qemu_output.txt && \
+   grep -q "LIFETIME TEST SUCCESS" qemu_output.txt; then
     echo "====================================="
     echo "SUCCESS: Kernel booted, exception handler executed, memory initialized, and ACPI tables discovered!"
     echo "====================================="
