@@ -13,6 +13,9 @@ _start:
     # Ensure interrupts are disabled
     cli
 
+    # Ensure 16-byte stack alignment per System V ABI
+    and rsp, -16
+
     # Initialize GDT
     call init_gdt
 

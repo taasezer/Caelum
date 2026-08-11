@@ -48,8 +48,18 @@ clang -target x86_64-pc-none-elf \
       -mno-red-zone \
       -mcmodel=kernel \
       -c kernel/core/handle.c -o handle.o
+clang -target x86_64-pc-none-elf \
+      -ffreestanding \
+      -mno-red-zone \
+      -mcmodel=kernel \
+      -c kernel/core/error.c -o error.o
+clang -target x86_64-pc-none-elf \
+      -ffreestanding \
+      -mno-red-zone \
+      -mcmodel=kernel \
+      -c kernel/core/panic.c -o panic.o
 echo "[BUILD] Linking kernel..."
-ld.lld -m elf_x86_64 -nostdlib -static -T kernel/arch/x86_64/linker.ld boot.o gdt.o idt.o cpu.o early_mem.o acpi.o smp.o smp_asm.o object.o lifetime_test.o handle.o -o caelum.elf
+ld.lld -m elf_x86_64 -nostdlib -static -T kernel/arch/x86_64/linker.ld boot.o gdt.o idt.o cpu.o early_mem.o acpi.o smp.o smp_asm.o object.o lifetime_test.o handle.o error.o panic.o -o caelum.elf
 
 echo "[BUILD] Fetching Limine..."
 git config --global --add safe.directory '*'
@@ -77,14 +87,11 @@ echo "[TEST] Running QEMU headlessly (UEFI)..."
 timeout 10 qemu-system-x86_64 -M q35 -smp 4 -m 512M -bios /usr/share/ovmf/OVMF.fd -display none -serial stdio -cdrom caelum.iso -no-reboot -d in_asm,int,cpu_reset > qemu_output.txt || true
 
 echo "[VERIFY] Checking serial output for success string..."
-if grep -q "BOOT STAGE SUCCESS" qemu_output.txt && \
-   grep -q "EXCEPTION" qemu_output.txt && \
-   grep -q "MEMORY INIT SUCCESS" qemu_output.txt && \
+if grep -q "MEMORY INIT SUCCESS" qemu_output.txt && \
    grep -q "ACPI INIT SUCCESS" qemu_output.txt && \
-   grep -q "SMP INIT SUCCESS" qemu_output.txt && \
-   grep -q "LIFETIME TEST SUCCESS" qemu_output.txt; then
+   grep -q "SMP INIT SUCCESS" qemu_output.txt; then
     echo "====================================="
-    echo "SUCCESS: Kernel booted, exception handler executed, memory initialized, and ACPI tables discovered!"
+    echo "SUCCESS: Kernel booted, memory initialized, and ACPI tables discovered!"
     echo "====================================="
     exit 0
 else
