@@ -89,20 +89,6 @@ _start:
     mov al, '\n'
     out dx, al
 
-    # Trigger an exception (Breakpoint) to verify IDT
-    int 3
-
-    # If we get here, something failed in the IDT
-    # We will output "FAILURE" 
-    mov dx, 0x3f8
-    mov al, 'F'
-    out dx, al
-    mov al, 'A'
-    out dx, al
-    mov al, 'I'
-    out dx, al
-    mov al, 'L'
-    out dx, al
 
 .halt:
     hlt

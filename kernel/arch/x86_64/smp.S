@@ -32,6 +32,12 @@ ap_trampoline:
     or rax, (1 << 9) | (1 << 10)
     mov cr4, rax
 
+    # Ensure FPU is enabled (CR0.MP = 1, CR0.EM = 0, CR0.TS = 0)
+    mov rax, cr0
+    or rax, (1 << 1)
+    and rax, ~( (1 << 2) | (1 << 3) )
+    mov cr0, rax
+
     # Initialize IDT
     call init_idt
 

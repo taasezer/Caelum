@@ -15,37 +15,27 @@
 
 #define HANDLE_INVALID          0
 
-/*
- * Create a new handle for a given kobject, granting the specified rights.
- * This function retains the object automatically.
- * Returns HANDLE_INVALID if creation fails (e.g., table full).
- */
-handle_t handle_create(struct kobject* obj, uint32_t rights);
+#include "sync/spinlock.h"
 
-/*
- * Duplicate an existing handle.
- * The new handle points to the same object.
- * `restricted_rights` allows reducing rights (must be a subset of the original rights).
- * The original handle must have HANDLE_RIGHT_DUPLICATE.
- * Returns HANDLE_INVALID on failure.
- */
-handle_t handle_duplicate(handle_t source_handle, uint32_t restricted_rights);
+#define MAX_HANDLES 1024
 
-/*
- * Lookup an object by handle.
- * Verifies that the handle is valid, generation matches, and possesses `required_rights`.
- * If successful, returns the object pointer WITH its reference count incremented.
- * The caller MUST call kobject_release() on the returned object when done.
- * Returns NULL on failure.
- */
-struct kobject* handle_lookup(handle_t handle, uint32_t required_rights);
+struct handle_entry {
+    struct kobject* obj;
+    uint32_t rights;
+    uint16_t generation;
+    bool valid;
+};
 
-/*
- * Close a handle.
- * The handle must possess HANDLE_RIGHT_CLOSE.
- * This invalidates the handle and releases the underlying kobject's reference.
- * Returns true if successfully closed, false otherwise.
- */
-bool handle_close(handle_t handle);
+struct handle_table {
+    struct handle_entry entries[MAX_HANDLES];
+    spinlock_t lock;
+    bool is_dead;
+};
+
+void handle_table_init(struct handle_table* table);
+handle_t handle_create(struct handle_table* table, struct kobject* obj, uint32_t rights);
+handle_t handle_duplicate(struct handle_table* table, handle_t source_handle, uint32_t restricted_rights);
+struct kobject* handle_lookup(struct handle_table* table, handle_t handle, uint32_t required_rights);
+bool handle_close(struct handle_table* table, handle_t handle);
 
 #endif // KERNEL_HANDLE_H

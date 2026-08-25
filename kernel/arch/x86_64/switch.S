@@ -1,0 +1,88 @@
+.global arch_context_switch
+.type arch_context_switch, @function
+
+// void arch_context_switch(uint64_t* old_rsp, uint64_t new_rsp, uint64_t cr3)
+// rdi = uint64_t* old_rsp
+// rsi = uint64_t new_rsp
+// rdx = uint64_t cr3
+arch_context_switch:
+    // Save callee-saved registers according to System V AMD64 ABI
+    push %rbp
+    push %rbx
+    push %r12
+    push %r13
+    push %r14
+    push %r15
+
+    // Save current stack pointer to the location pointed to by old_rsp
+    mov %rsp, (%rdi)
+
+    // If cr3 is provided (non-zero), check if we need to switch it
+    test %rdx, %rdx
+    jz .L_skip_cr3
+    
+    // Read current CR3 to compare, avoiding unnecessary TLB flushes
+    mov %cr3, %rax
+    cmp %rax, %rdx
+    je .L_skip_cr3
+    
+    // Swap CR3 (address space switch)
+    mov %rdx, %cr3
+
+.L_skip_cr3:
+    // Switch to the new thread's stack
+    mov %rsi, %rsp
+
+    // Restore callee-saved registers from the new thread's stack
+    pop %r15
+    pop %r14
+    pop %r13
+    pop %r12
+    pop %rbx
+    pop %rbp
+
+    // Return, which will pop the RIP saved by the caller (or our initial thread entry)
+    ret
+
+.global thread_start_stub
+.type thread_start_stub, @function
+// This stub is jumped to when a newly created thread is first switched to.
+// By convention, we set r12 = entry_point, r13 = arg during thread_create.
+thread_start_stub:
+    // Move arg to rdi (1st argument for System V AMD64 ABI)
+    mov %r13, %rdi
+    
+    // Call the thread entry point
+    call *%r12
+    
+    // If the thread returns, gracefully exit it
+    call thread_return_handler
+    
+    // thread_return_handler halts, but just in case:
+    cli
+.L_halt:
+    hlt
+    jmp .L_halt
+
+.global thread_reap_and_halt
+.type thread_reap_and_halt, @function
+// void thread_reap_and_halt(thread_t* current, uint64_t graveyard_rsp)
+// rdi = current thread pointer
+// rsi = graveyard stack rsp
+thread_reap_and_halt:
+    // Mask interrupts to prevent switching back while reaping
+    cli
+    
+    // Switch stack safely to the graveyard stack
+    mov %rsi, %rsp
+    
+    // Now running on graveyard stack, it's safe to drop the final reference.
+    // Call kobject_release(current->kobj). 
+    // kobj is the first member of thread_t, so rdi is already correct.
+    call kobject_release
+    
+.L_graveyard_halt:
+    hlt
+    jmp .L_graveyard_halt
+
+

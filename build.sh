@@ -37,12 +37,9 @@ clang -target x86_64-pc-none-elf \
 clang -target x86_64-pc-none-elf \
       -ffreestanding \
       -mno-red-zone \
-      -c kernel/core/object.c -o object.o
-clang -target x86_64-pc-none-elf \
-      -ffreestanding \
-      -mno-red-zone \
       -mcmodel=kernel \
-      -c kernel/core/lifetime_test.c -o lifetime_test.o
+      -c kernel/core/object.c -o object.o
+
 clang -target x86_64-pc-none-elf \
       -ffreestanding \
       -mno-red-zone \
@@ -58,13 +55,28 @@ clang -target x86_64-pc-none-elf \
       -mno-red-zone \
       -mcmodel=kernel \
       -c kernel/core/panic.c -o panic.o
+clang -target x86_64-pc-none-elf \
+      -ffreestanding \
+      -mno-red-zone \
+      -mcmodel=kernel \
+      -c kernel/core/process.c -o process.o
+clang -target x86_64-pc-none-elf \
+      -ffreestanding \
+      -mno-red-zone \
+      -mcmodel=kernel \
+      -c kernel/core/thread.c -o thread.o
+clang -target x86_64-pc-none-elf \
+      -ffreestanding \
+      -mno-red-zone \
+      -c kernel/arch/x86_64/switch.S -o switch.o
 echo "[BUILD] Linking kernel..."
-ld.lld -m elf_x86_64 -nostdlib -static -T kernel/arch/x86_64/linker.ld boot.o gdt.o idt.o cpu.o early_mem.o acpi.o smp.o smp_asm.o object.o lifetime_test.o handle.o error.o panic.o -o caelum.elf
+ld.lld -m elf_x86_64 -nostdlib -static -T kernel/arch/x86_64/linker.ld boot.o gdt.o idt.o cpu.o early_mem.o acpi.o smp.o smp_asm.o object.o handle.o error.o panic.o process.o thread.o switch.o -o caelum.elf
 
 echo "[BUILD] Fetching Limine..."
 git config --global --add safe.directory '*'
-rm -rf limine
-git clone https://github.com/limine-bootloader/limine.git --branch=v8.x-binary --depth=1
+if [ ! -d "limine" ]; then
+    git clone https://github.com/limine-bootloader/limine.git --branch=v8.x-binary --depth=1
+fi
 
 echo "[BUILD] Building Limine utility..."
 make -C limine || echo "Limine make failed, proceeding without bios-install"

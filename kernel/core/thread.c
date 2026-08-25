@@ -1,0 +1,203 @@
+#include "../include/thread.h"
+#include "../include/sync/rwlock.h"
+#include "../arch/x86_64/smp.h"
+#include <stddef.h>
+
+#define MAX_THREADS 256
+
+static thread_t thread_table[MAX_THREADS];
+static uint8_t thread_stacks[MAX_THREADS][8192] __attribute__((aligned(16)));
+static uint64_t next_tid = 1;
+static rwlock_t thread_table_lock = RWLOCK_INIT;
+
+extern void thread_start_stub(void);
+
+static void thread_destroy_callback(struct kobject* obj) {
+    thread_t* thread = (thread_t*)obj;
+    
+    if (thread->owner) {
+        kobject_release(&thread->owner->kobj);
+        thread->owner = NULL;
+    }
+    
+    uint64_t flags = rwlock_write_acquire_irqsave(&thread_table_lock);
+    thread->tid = 0; // Marks slot as free
+    rwlock_write_release_irqrestore(&thread_table_lock, flags);
+}
+
+void thread_subsystem_init(void) {
+    for (int i = 0; i < MAX_THREADS; i++) {
+        thread_table[i].tid = 0;
+    }
+}
+
+thread_t* thread_create(struct process* owner, bool is_user, void (*entry_point)(void*), void* arg) {
+    // Retain owner process so it doesn't die while this thread is alive
+    if (owner) {
+        uint64_t owner_flags = spinlock_acquire_irqsave(&owner->lock);
+        if (owner->state == PROCESS_STATE_DEAD) {
+            spinlock_release_irqrestore(&owner->lock, owner_flags);
+            return NULL;
+        }
+        kobject_retain(&owner->kobj);
+        spinlock_release_irqrestore(&owner->lock, owner_flags);
+    }
+    
+    uint64_t flags = rwlock_write_acquire_irqsave(&thread_table_lock);
+    
+    thread_t* thread = NULL;
+    int thread_idx = -1;
+    for (int i = 0; i < MAX_THREADS; i++) {
+        if (thread_table[i].tid == 0) {
+            thread = &thread_table[i];
+            thread_idx = i;
+            
+            // Allocate TID (safe inside rwlock write lock)
+            thread->tid = next_tid++;
+            break;
+        }
+    }
+    
+    if (!thread) {
+        rwlock_write_release_irqrestore(&thread_table_lock, flags);
+        if (owner) {
+            kobject_release(&owner->kobj);
+        }
+        return NULL;
+    }
+    
+    // Initialize
+    kobject_init(&thread->kobj, KOBJECT_THREAD, thread_destroy_callback);
+    spinlock_init(&thread->lock);
+    thread->state = THREAD_STATE_CREATED;
+    thread->owner = owner;
+    thread->is_user_thread = is_user;
+    thread->tls_base = 0;
+    
+    // Phase 26: Initialize pristine FPU context
+    thread->kernel_stack_base = (uint64_t)&thread_stacks[thread_idx][0];
+    
+    // Explicitly zero the complete 512-byte FXSAVE area
+    for (int i = 0; i < 512; i++) {
+        thread->fpu_state[i] = 0;
+    }
+    // Set mandatory architectural defaults required by fxrstor
+    *((uint16_t*)&thread->fpu_state[0]) = 0x037F; // FCW: round to nearest, mask all exceptions
+    *((uint32_t*)&thread->fpu_state[24]) = 0x1F80; // MXCSR: mask all exceptions
+    thread->fpu_initialized = true;
+    
+    // Set up the initial stack frame for arch_context_switch
+    uint64_t* stack = (uint64_t*)(thread->kernel_stack_base + 8192);
+    
+    *(--stack) = (uint64_t)thread_start_stub; // Return address (RIP)
+    *(--stack) = 0; // RBP
+    *(--stack) = 0; // RBX
+    *(--stack) = (uint64_t)entry_point; // R12
+    *(--stack) = (uint64_t)arg;         // R13
+    *(--stack) = 0; // R14
+    *(--stack) = 0; // R15
+    
+    thread->rsp = (uint64_t)stack;
+    
+    rwlock_write_release_irqrestore(&thread_table_lock, flags);
+    
+    return thread;
+}
+
+thread_t* thread_lookup_by_tid(uint64_t tid) {
+    if (tid == 0) return NULL;
+    
+    uint64_t flags = rwlock_read_acquire_irqsave(&thread_table_lock);
+    
+    for (int i = 0; i < MAX_THREADS; i++) {
+        if (thread_table[i].tid == tid) {
+            thread_t* thread = &thread_table[i];
+            if (kobject_try_retain(&thread->kobj)) {
+                rwlock_read_release_irqrestore(&thread_table_lock, flags);
+                return thread;
+            }
+        }
+    }
+    
+    rwlock_read_release_irqrestore(&thread_table_lock, flags);
+    return NULL;
+}
+
+void thread_exit(thread_t* thread) {
+    if (!thread) return;
+    
+    uint64_t flags = spinlock_acquire_irqsave(&thread->lock);
+    if (thread->state == THREAD_STATE_DEAD) {
+        spinlock_release_irqrestore(&thread->lock, flags);
+        return; // Already dead
+    }
+    thread->state = THREAD_STATE_DEAD;
+    
+    struct process* owner = thread->owner;
+    thread->owner = NULL; // Clear owner reference
+    
+    spinlock_release_irqrestore(&thread->lock, flags);
+    
+    if (owner) {
+        kobject_release(&owner->kobj);
+    }
+}
+
+uint64_t thread_get_tid(thread_t* thread) {
+    if (!thread) return 0;
+    return thread->tid;
+}
+
+// This is called by thread_start_stub if the entry function returns.
+void thread_return_handler(void) {
+    // Read MSR_GS_BASE to get cpu_local_data
+    uint32_t lo, hi;
+    __asm__ volatile ("rdmsr" : "=a"(lo), "=d"(hi) : "c"(0xC0000101));
+    uint64_t gs_base = ((uint64_t)hi << 32) | lo;
+    
+    // cpu_id is at offset 0
+    uint32_t cpu_id = *(uint32_t*)gs_base;
+    
+    // Cast to cpu_local_data and get current thread
+    // struct cpu_local_data has current_thread at offset 16.
+    thread_t** current_thread_ptr = (thread_t**)(gs_base + 16);
+    thread_t* current = *current_thread_ptr;
+    
+    // This transitions the thread to DEAD and releases the owner process,
+    // but the thread object itself is still referenced.
+    thread_exit(current);
+    
+    // Clear the CPU's current thread pointer so we don't hold a dangling reference
+    *current_thread_ptr = NULL;
+    
+    // Get cpu_local_data to access the embedded graveyard stack
+    struct cpu_local_data* cld = (struct cpu_local_data*)gs_base;
+    uint64_t graveyard_rsp = (uint64_t)cld->graveyard_stack + sizeof(cld->graveyard_stack);
+    
+    extern void thread_reap_and_halt(thread_t* thread, uint64_t new_rsp);
+    thread_reap_and_halt(current, graveyard_rsp);
+}
+
+void thread_switch(thread_t* prev, thread_t* next) {
+    if (!prev || !next || prev == next) return;
+    
+    // CPU local data update
+    uint32_t lo, hi;
+    __asm__ volatile ("rdmsr" : "=a"(lo), "=d"(hi) : "c"(0xC0000101));
+    uint64_t gs_base = ((uint64_t)hi << 32) | lo;
+    thread_t** current_thread_ptr = (thread_t**)(gs_base + 16);
+    *current_thread_ptr = next;
+    
+    // FPU State Save/Restore
+    __asm__ volatile ("fxsave %0" : "=m"(prev->fpu_state));
+    __asm__ volatile ("fxrstor %0" : : "m"(next->fpu_state));
+    
+    // We only need to switch address space if the threads belong to different processes
+    uint64_t cr3 = 0;
+    if (prev->owner != next->owner && next->owner != NULL) {
+        // Read the physical address of the PML4 from the new process
+        cr3 = next->owner->pml4_phys;
+    }
+    
+    arch_context_switch(&prev->rsp, next->rsp, cr3);
+}

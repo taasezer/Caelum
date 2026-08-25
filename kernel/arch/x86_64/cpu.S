@@ -25,6 +25,12 @@ init_cpu:
     mov rax, cr4
     or rax, (1 << 9) | (1 << 10)
     mov cr4, rax
+    
+    # Ensure FPU is enabled (CR0.MP = 1, CR0.EM = 0, CR0.TS = 0)
+    mov rax, cr0
+    or rax, (1 << 1)   # Set MP
+    and rax, ~( (1 << 2) | (1 << 3) ) # Clear EM and TS
+    mov cr0, rax
 
     # Setup basic CPU-local state placeholder
     # In x86_64, GS/FS base is usually used for CPU-local state.

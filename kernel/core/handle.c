@@ -1,28 +1,6 @@
 #include "../include/handle.h"
 #include <stddef.h>
 
-#define MAX_HANDLES 1024
-
-struct handle_entry {
-    struct kobject* obj;
-    uint32_t rights;
-    uint16_t generation;
-    bool valid;
-};
-
-static struct handle_entry handle_table[MAX_HANDLES];
-static volatile int handle_table_lock = 0;
-
-static void acquire_lock(void) {
-    while (__atomic_test_and_set(&handle_table_lock, __ATOMIC_ACQUIRE)) {
-        __builtin_ia32_pause();
-    }
-}
-
-static void release_lock(void) {
-    __atomic_clear(&handle_table_lock, __ATOMIC_RELEASE);
-}
-
 static handle_t make_handle(uint16_t index, uint16_t generation) {
     return ((uint32_t)generation << 16) | index;
 }
@@ -35,59 +13,81 @@ static uint16_t get_generation(handle_t handle) {
     return (handle >> 16) & 0xFFFF;
 }
 
-handle_t handle_create(struct kobject* obj, uint32_t rights) {
-    if (!obj) return HANDLE_INVALID;
+void handle_table_init(struct handle_table* table) {
+    if (!table) return;
+    spinlock_init(&table->lock);
+    table->is_dead = false;
+    for (int i = 0; i < MAX_HANDLES; i++) {
+        table->entries[i].obj = NULL;
+        table->entries[i].rights = 0;
+        table->entries[i].generation = 0;
+        table->entries[i].valid = false;
+    }
+}
 
-    acquire_lock();
+handle_t handle_create(struct handle_table* table, struct kobject* obj, uint32_t rights) {
+    if (!table || !obj) return HANDLE_INVALID;
+
+    uint64_t flags = spinlock_acquire_irqsave(&table->lock);
+    if (table->is_dead) {
+        spinlock_release_irqrestore(&table->lock, flags);
+        return HANDLE_INVALID;
+    }
+
     for (uint16_t i = 1; i < MAX_HANDLES; i++) { // Skip index 0 (HANDLE_INVALID)
-        if (!handle_table[i].valid) {
-            handle_table[i].obj = obj;
-            handle_table[i].rights = rights;
-            handle_table[i].valid = true;
+        if (!table->entries[i].valid) {
+            table->entries[i].obj = obj;
+            table->entries[i].rights = rights;
+            table->entries[i].valid = true;
             
             // Advance generation to prevent stale handles from matching
-            handle_table[i].generation++;
-            if (handle_table[i].generation == 0) {
-                handle_table[i].generation = 1; // 0 generation is reserved for unused/invalid
+            table->entries[i].generation++;
+            if (table->entries[i].generation == 0) {
+                table->entries[i].generation = 1; // 0 generation is reserved for unused/invalid
             }
 
-            handle_t h = make_handle(i, handle_table[i].generation);
+            handle_t h = make_handle(i, table->entries[i].generation);
             
             // Increment the object's refcount safely while we hold the lock
             kobject_retain(obj);
             
-            release_lock();
+            spinlock_release_irqrestore(&table->lock, flags);
             return h;
         }
     }
-    release_lock();
+    spinlock_release_irqrestore(&table->lock, flags);
     return HANDLE_INVALID;
 }
 
-handle_t handle_duplicate(handle_t source_handle, uint32_t restricted_rights) {
-    if (source_handle == HANDLE_INVALID) return HANDLE_INVALID;
+handle_t handle_duplicate(struct handle_table* table, handle_t source_handle, uint32_t restricted_rights) {
+    if (!table || source_handle == HANDLE_INVALID) return HANDLE_INVALID;
 
     uint16_t idx = get_index(source_handle);
     uint16_t gen = get_generation(source_handle);
 
     if (idx == 0 || idx >= MAX_HANDLES) return HANDLE_INVALID;
 
-    acquire_lock();
-    struct handle_entry* entry = &handle_table[idx];
+    uint64_t flags = spinlock_acquire_irqsave(&table->lock);
+    if (table->is_dead) {
+        spinlock_release_irqrestore(&table->lock, flags);
+        return HANDLE_INVALID;
+    }
+
+    struct handle_entry* entry = &table->entries[idx];
     
     if (!entry->valid || entry->generation != gen) {
-        release_lock();
+        spinlock_release_irqrestore(&table->lock, flags);
         return HANDLE_INVALID;
     }
 
     if ((entry->rights & HANDLE_RIGHT_DUPLICATE) == 0) {
-        release_lock();
+        spinlock_release_irqrestore(&table->lock, flags);
         return HANDLE_INVALID;
     }
 
     // Rights must be a subset
     if ((entry->rights & restricted_rights) != restricted_rights) {
-        release_lock();
+        spinlock_release_irqrestore(&table->lock, flags);
         return HANDLE_INVALID;
     }
 
@@ -95,92 +95,88 @@ handle_t handle_duplicate(handle_t source_handle, uint32_t restricted_rights) {
 
     // Find a new slot
     for (uint16_t i = 1; i < MAX_HANDLES; i++) {
-        if (!handle_table[i].valid) {
-            handle_table[i].obj = obj;
-            handle_table[i].rights = restricted_rights;
-            handle_table[i].valid = true;
+        if (!table->entries[i].valid) {
+            table->entries[i].obj = obj;
+            table->entries[i].rights = restricted_rights;
+            table->entries[i].valid = true;
             
-            handle_table[i].generation++;
-            if (handle_table[i].generation == 0) {
-                handle_table[i].generation = 1;
+            table->entries[i].generation++;
+            if (table->entries[i].generation == 0) {
+                table->entries[i].generation = 1;
             }
 
-            handle_t new_h = make_handle(i, handle_table[i].generation);
+            handle_t h = make_handle(i, table->entries[i].generation);
             
             kobject_retain(obj);
             
-            release_lock();
-            return new_h;
+            spinlock_release_irqrestore(&table->lock, flags);
+            return h;
         }
     }
-    
-    release_lock();
+
+    spinlock_release_irqrestore(&table->lock, flags);
     return HANDLE_INVALID;
 }
 
-struct kobject* handle_lookup(handle_t handle, uint32_t required_rights) {
-    if (handle == HANDLE_INVALID) return NULL;
+struct kobject* handle_lookup(struct handle_table* table, handle_t handle, uint32_t required_rights) {
+    if (!table || handle == HANDLE_INVALID) return NULL;
 
     uint16_t idx = get_index(handle);
     uint16_t gen = get_generation(handle);
 
     if (idx == 0 || idx >= MAX_HANDLES) return NULL;
 
-    acquire_lock();
-    struct handle_entry* entry = &handle_table[idx];
-    
+    uint64_t flags = spinlock_acquire_irqsave(&table->lock);
+    struct handle_entry* entry = &table->entries[idx];
+
     if (!entry->valid || entry->generation != gen) {
-        release_lock();
+        spinlock_release_irqrestore(&table->lock, flags);
         return NULL;
     }
 
     if ((entry->rights & required_rights) != required_rights) {
-        release_lock();
+        spinlock_release_irqrestore(&table->lock, flags);
         return NULL;
     }
 
     struct kobject* obj = entry->obj;
-    
     if (kobject_try_retain(obj)) {
-        release_lock();
+        spinlock_release_irqrestore(&table->lock, flags);
         return obj;
     }
-    
-    release_lock();
+
+    spinlock_release_irqrestore(&table->lock, flags);
     return NULL;
 }
 
-bool handle_close(handle_t handle) {
-    if (handle == HANDLE_INVALID) return false;
+bool handle_close(struct handle_table* table, handle_t handle) {
+    if (!table || handle == HANDLE_INVALID) return false;
 
     uint16_t idx = get_index(handle);
     uint16_t gen = get_generation(handle);
 
     if (idx == 0 || idx >= MAX_HANDLES) return false;
 
-    acquire_lock();
-    struct handle_entry* entry = &handle_table[idx];
-    
+    uint64_t flags = spinlock_acquire_irqsave(&table->lock);
+    struct handle_entry* entry = &table->entries[idx];
+
     if (!entry->valid || entry->generation != gen) {
-        release_lock();
+        spinlock_release_irqrestore(&table->lock, flags);
         return false;
     }
 
     if ((entry->rights & HANDLE_RIGHT_CLOSE) == 0) {
-        release_lock();
+        spinlock_release_irqrestore(&table->lock, flags);
         return false;
     }
 
     struct kobject* obj = entry->obj;
-    
-    // Invalidate
     entry->valid = false;
     entry->obj = NULL;
-    
-    release_lock();
+    // Generation will increment next time slot is used
 
-    // Release outside the lock to prevent deadlock if destroy() calls handle functions
+    spinlock_release_irqrestore(&table->lock, flags);
+
     kobject_release(obj);
-    
     return true;
 }
