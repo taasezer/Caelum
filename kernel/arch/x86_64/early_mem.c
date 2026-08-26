@@ -7,7 +7,7 @@ LIMINE_BASE_REVISION(3)
 
 // Memory map request
 __attribute__((used, section(".limine_reqs")))
-static volatile struct limine_memmap_request memmap_request = {
+volatile struct limine_memmap_request memmap_request = {
     .id = LIMINE_MEMMAP_REQUEST,
     .revision = 0
 };
@@ -45,9 +45,11 @@ static size_t current_memmap_idx = 0;
 
 uint64_t os_cr3 = 0;
 
-void* early_alloc_page(void) {
+void* early_alloc_pages(size_t count) {
+    uint64_t size = count * 4096;
+    
     // If current segment is exhausted, find the next one
-    while (early_alloc_next + 4096 > early_alloc_limit) {
+    while (early_alloc_next + size > early_alloc_limit) {
         if (memmap_request.response == NULL) {
             print_serial("NO MEMMAP RESPONSE\n");
             return (void*)-1;
@@ -63,6 +65,11 @@ void* early_alloc_page(void) {
             early_alloc_next = entry->base;
             early_alloc_limit = entry->base + entry->length;
             
+            // Strictly enforce 4096-byte alignment of physical pages
+            if (early_alloc_next % 4096 != 0) {
+                early_alloc_next = (early_alloc_next + 4095) & ~4095ULL;
+            }
+            
             // Skip physical address 0
             if (early_alloc_next == 0) {
                 early_alloc_next += 4096;
@@ -70,17 +77,25 @@ void* early_alloc_page(void) {
         }
     }
     
-    // Bump allocate a 4KB page
-    void* page = (void*)early_alloc_next;
-    early_alloc_next += 4096;
+    // Bump allocate
+    void* pages = (void*)early_alloc_next;
+    early_alloc_next += size;
     
-    // Zero the page using HHDM
-    uint64_t* ptr = (uint64_t*)(hhdm_offset + (uint64_t)page);
-    for (int i = 0; i < 512; i++) {
+    // Zero the pages using HHDM
+    uint64_t* ptr = (uint64_t*)(hhdm_offset + (uint64_t)pages);
+    for (uint64_t i = 0; i < (size / 8); i++) {
         ptr[i] = 0;
     }
     
-    return page;
+    return pages;
+}
+
+void* early_alloc_page(void) {
+    return early_alloc_pages(1);
+}
+
+uint64_t early_mem_get_alloc_next(void) {
+    return early_alloc_next;
 }
 
 void early_mem_init(void) {

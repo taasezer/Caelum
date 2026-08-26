@@ -57,12 +57,12 @@ process_t* process_create(process_t* parent) {
     proc->state = PROCESS_STATE_CREATED;
     proc->parent = parent;
     // Allocate an independent PML4 for the new process
-    extern void* early_alloc_page(void);
+    extern void* pmm_alloc(void);
     extern uint64_t hhdm_offset;
     extern uint64_t os_cr3;
     
-    void* new_pml4_phys = early_alloc_page();
-    if (new_pml4_phys != (void*)-1) {
+    void* new_pml4_phys = pmm_alloc();
+    if (new_pml4_phys != NULL) {
         uint64_t* new_pml4 = (uint64_t*)(hhdm_offset + (uint64_t)new_pml4_phys);
         uint64_t* kernel_pml4 = (uint64_t*)(hhdm_offset + os_cr3);
         

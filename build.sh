@@ -78,8 +78,21 @@ clang -target x86_64-pc-none-elf \
       -ffreestanding \
       -mno-red-zone \
       -c kernel/arch/x86_64/syscall.c -o syscall.o
+
+clang -target x86_64-pc-none-elf \
+      -ffreestanding \
+      -mno-red-zone \
+      -mcmodel=kernel \
+      -c kernel/core/pmm.c -o pmm.o
+
+clang -target x86_64-pc-none-elf \
+      -ffreestanding \
+      -mno-red-zone \
+      -mcmodel=kernel \
+      -c kernel/core/slab.c -o slab.o
+
 echo "[BUILD] Linking kernel..."
-ld.lld -m elf_x86_64 -nostdlib -static -T kernel/arch/x86_64/linker.ld boot.o gdt.o idt.o cpu.o early_mem.o acpi.o smp.o smp_asm.o object.o handle.o error.o panic.o process.o thread.o switch.o syscall_asm.o syscall.o -o caelum.elf
+ld.lld -m elf_x86_64 -nostdlib -static -T kernel/arch/x86_64/linker.ld boot.o gdt.o idt.o cpu.o early_mem.o acpi.o smp.o smp_asm.o object.o handle.o error.o panic.o process.o thread.o switch.o syscall_asm.o syscall.o pmm.o slab.o -o caelum.elf
 
 echo "[BUILD] Fetching Limine..."
 git config --global --add safe.directory '*'

@@ -7,7 +7,8 @@ volatile struct limine_smp_request smp_request = {
     .revision = 0
 };
 
-extern void* early_alloc_page(void);
+extern void* pmm_alloc(void);
+
 extern uint64_t hhdm_offset;
 extern uint64_t lapic_addr;
 extern void ap_trampoline(void); // Defined in assembly
@@ -97,7 +98,7 @@ void smp_init(void) {
             release_print_lock();
             
             // Setup CPU local data for BSP
-            uint64_t phys_cld = (uint64_t)early_alloc_page();
+            uint64_t phys_cld = (uint64_t)pmm_alloc();
             struct cpu_local_data* cld = (struct cpu_local_data*)(phys_cld + hhdm_offset);
             cld->cpu_id = cpu->processor_id;
             cld->lapic_id = cpu->lapic_id;
@@ -120,11 +121,11 @@ void smp_init(void) {
         release_print_lock();
         
         // Allocate 1 page for stack
-        uint64_t phys_stack = (uint64_t)early_alloc_page();
+        uint64_t phys_stack = (uint64_t)pmm_alloc();
         uint64_t stack_top = phys_stack + hhdm_offset + 4096;
         
         // Allocate per-cpu data
-        uint64_t phys_cld = (uint64_t)early_alloc_page();
+        uint64_t phys_cld = (uint64_t)pmm_alloc();
         struct cpu_local_data* cld = (struct cpu_local_data*)(phys_cld + hhdm_offset);
         cld->cpu_id = cpu->processor_id;
         cld->lapic_id = cpu->lapic_id;

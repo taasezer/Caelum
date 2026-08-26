@@ -28,6 +28,12 @@ _start:
     # Call early memory initialization (Phase 16)
     call early_mem_init
 
+    # Call Physical Memory Manager initialization (Phase 31)
+    call pmm_init
+
+    # Call Kernel Heap Slab allocator initialization (Phase 32)
+    call slab_init
+
     # Call ACPI initialization (Phase 17)
     call acpi_init
 

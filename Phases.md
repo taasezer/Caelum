@@ -614,6 +614,7 @@ Define:
 # PART VI — MEMORY
 
 # PHASE 30 — Physical Memory Architecture
+**State:** COMPLETED
 
 Define:
 
@@ -628,6 +629,7 @@ Define:
 ---
 
 # PHASE 31 — Physical Page Allocator
+**State:** COMPLETED
 
 Implement and test:
 
@@ -641,9 +643,9 @@ Implement and test:
 ---
 
 # PHASE 32 — Kernel Heap
-
-Define:
-
+**State**: COMPLETED
+**Objective**: Implement dynamic memory allocation for kernel objects.
+**Requirements**:
 - slab/slub-like allocator
 - object caches
 - general heap
