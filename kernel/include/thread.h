@@ -42,4 +42,7 @@ void arch_context_switch(uint64_t* old_rsp, uint64_t new_rsp, uint64_t cr3);
 // High level thread switch
 void thread_switch(thread_t* prev, thread_t* next);
 
+// Get current thread
+thread_t* thread_get_current(void);
+
 #endif // THREAD_H

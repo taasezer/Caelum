@@ -201,3 +201,13 @@ void thread_switch(thread_t* prev, thread_t* next) {
     
     arch_context_switch(&prev->rsp, next->rsp, cr3);
 }
+
+thread_t* thread_get_current(void) {
+    uint32_t lo, hi;
+    __asm__ volatile ("rdmsr" : "=a"(lo), "=d"(hi) : "c"(0xC0000101)); // MSR_GS_BASE
+    uint64_t gs_base = ((uint64_t)hi << 32) | lo;
+    if (!gs_base) return NULL;
+    
+    thread_t** current_thread_ptr = (thread_t**)(gs_base + 16);
+    return *current_thread_ptr;
+}

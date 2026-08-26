@@ -81,6 +81,9 @@ thread_reap_and_halt:
     // kobj is the first member of thread_t, so rdi is already correct.
     call kobject_release
     
+    // Re-enable interrupts so the CPU isn't permanently deadlocked
+    sti
+    
 .L_graveyard_halt:
     hlt
     jmp .L_graveyard_halt

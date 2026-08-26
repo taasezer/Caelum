@@ -108,6 +108,9 @@ void smp_init(void) {
             __asm__ volatile ("wrmsr" : : "c"(0xC0000101), "a"(lo), "d"(hi)); // GS.Base
             __asm__ volatile ("wrmsr" : : "c"(0xC0000102), "a"(lo), "d"(hi)); // KernelGSBase
 
+            extern void syscall_init_cpu(void);
+            syscall_init_cpu();
+
             continue;
         }
 
@@ -144,6 +147,9 @@ void ap_main(struct cpu_local_data* cld) {
     print_smp("AP STARTED, LAPIC ID: ");
     print_hex(cld->lapic_id);
     release_print_lock();
+
+    extern void syscall_init_cpu(void);
+    syscall_init_cpu();
 
     while (1) {
         __asm__ volatile ("cli; hlt");

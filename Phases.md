@@ -559,6 +559,7 @@ Implement and validate:
 ---
 
 # PHASE 27 — Userspace ABI
+**State:** COMPLETED
 
 Define:
 
@@ -574,6 +575,7 @@ Define:
 ---
 
 # PHASE 28 — Syscall Architecture
+**State:** COMPLETED
 
 Design syscall families:
 
@@ -596,6 +598,7 @@ Avoid exposing internal kernel implementation details.
 ---
 
 # PHASE 29 — Syscall Stability
+**State:** COMPLETED
 
 Define:
 

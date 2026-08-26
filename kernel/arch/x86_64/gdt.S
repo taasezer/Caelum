@@ -22,20 +22,20 @@ gdt_start:
     .byte 0
     .byte 0
 
-    # User Code 64-bit (0x18)
-    .word 0
-    .word 0
-    .byte 0
-    .byte 0b11111010 # Access (present, ring 3, executable, read/write)
-    .byte 0b00100000 
-    .byte 0
-
-    # User Data 64-bit (0x20)
+    # User Data 64-bit (0x18)
     .word 0
     .word 0
     .byte 0
     .byte 0b11110010 # Access (present, ring 3, read/write)
     .byte 0
+    .byte 0
+
+    # User Code 64-bit (0x20)
+    .word 0
+    .word 0
+    .byte 0
+    .byte 0b11111010 # Access (present, ring 3, executable, read/write)
+    .byte 0b00100000 
     .byte 0
 
 gdt_end:

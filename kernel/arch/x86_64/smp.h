@@ -16,6 +16,9 @@ struct cpu_local_data {
     // Phase 26: Context switching tracking
     struct thread* current_thread;
     
+    // Phase 27: Syscall scratch space for user RSP
+    uint64_t scratch_rsp;
+    
     // Phase 26: Safe thread termination stack
     uint8_t graveyard_stack[4096] __attribute__((aligned(16)));
 };
