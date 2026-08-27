@@ -143,15 +143,24 @@ void* pmm_alloc(void) {
         return (void*)0x0;
     }
     
-    uint64_t phys_addr = allocated_frame * 4096;
+    void* phys_ptr = (void*)(allocated_frame * 4096);
     
-    // Phase 31 demands we zero the allocated page to prevent information leaks
-    uint64_t* ptr = (uint64_t*)(hhdm_offset + phys_addr);
-    for (int i = 0; i < 512; i++) {
-        ptr[i] = 0;
+    // Zero initialize the page for security and determinism
+    uint8_t* virt = (uint8_t*)((uint64_t)phys_ptr + hhdm_offset);
+    for (int i = 0; i < 4096; i++) {
+        virt[i] = 0;
     }
     
-    return (void*)phys_addr;
+    return phys_ptr;
+}
+
+void* pmm_alloc_node(uint32_t node_id) {
+    // Phase 34: NUMA architecture fallback.
+    // As we only have Node 0 and a single PMM bitmap (UMA),
+    // we fallback to global allocation regardless of node_id.
+    // In future phases, this will check the specific node's freelist.
+    (void)node_id;
+    return pmm_alloc();
 }
 
 void pmm_free(void* phys_addr) {

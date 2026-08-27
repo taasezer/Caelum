@@ -28,6 +28,9 @@ _start:
     # Call early memory initialization (Phase 16)
     call early_mem_init
 
+    # Call NUMA Architecture initialization (Phase 34)
+    call numa_init
+
     # Call Physical Memory Manager initialization (Phase 31)
     call pmm_init
 

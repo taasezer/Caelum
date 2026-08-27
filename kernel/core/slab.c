@@ -102,8 +102,9 @@ void* kmem_cache_alloc(struct kmem_cache* cache) {
     }
     
     if (!slab) {
-        // Need to allocate a new physical page from PMM
-        void* phys = pmm_alloc();
+        // Need to allocate a new physical page from PMM, preferring the local NUMA node
+        uint32_t current_node = smp_get_current_node();
+        void* phys = pmm_alloc_node(current_node);
         if (phys == (void*)0x0) {
             spinlock_release(&cache->lock);
             spinlock_irq_restore(flags);

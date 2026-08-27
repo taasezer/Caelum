@@ -102,6 +102,7 @@ void smp_init(void) {
             struct cpu_local_data* cld = (struct cpu_local_data*)(phys_cld + hhdm_offset);
             cld->cpu_id = cpu->processor_id;
             cld->lapic_id = cpu->lapic_id;
+            cld->numa_node_id = 0; // Phase 34: UMA / Node 0 fallback
             
             uint64_t cld_addr = (uint64_t)cld;
             uint32_t lo = (uint32_t)cld_addr;
@@ -130,6 +131,7 @@ void smp_init(void) {
         cld->cpu_id = cpu->processor_id;
         cld->lapic_id = cpu->lapic_id;
         cld->stack_top = stack_top;
+        cld->numa_node_id = 0; // Phase 34: UMA / Node 0 fallback
 
         cpu->extra_argument = (uint64_t)cld;
         
@@ -155,4 +157,14 @@ void ap_main(struct cpu_local_data* cld) {
     while (1) {
         __asm__ volatile ("cli; hlt");
     }
+}
+
+uint32_t smp_get_current_node(void) {
+    uint32_t lo, hi;
+    __asm__ volatile ("rdmsr" : "=a"(lo), "=d"(hi) : "c"(0xC0000101)); // MSR_GS_BASE
+    uint64_t gs_base = ((uint64_t)hi << 32) | lo;
+    if (!gs_base) return 0;
+    
+    struct cpu_local_data* cld = (struct cpu_local_data*)gs_base;
+    return cld->numa_node_id;
 }

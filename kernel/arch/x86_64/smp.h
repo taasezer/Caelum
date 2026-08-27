@@ -21,9 +21,13 @@ struct cpu_local_data {
     
     // Phase 26: Safe thread termination stack
     uint8_t graveyard_stack[4096] __attribute__((aligned(16)));
+
+    // Phase 34: NUMA architecture
+    uint32_t numa_node_id;
 };
 
 void smp_init(void);
 void ap_main(struct cpu_local_data* cld);
+uint32_t smp_get_current_node(void);
 
 #endif
