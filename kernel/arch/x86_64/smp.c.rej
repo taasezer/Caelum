@@ -1,0 +1,20 @@
+--- smp.c
++++ smp.c
+@@ -21,6 +21,17 @@
+ 
+     syscall_init_cpu();
+ 
++    if (cld->lapic_id == 2) {
++        extern uint8_t idt_table[];
++        uint64_t* ptr = (uint64_t*)&idt_table[253 * 16];
++        extern void print_hex(uint64_t);
++        print_serial("AP 2 IDT:");
++        print_hex(ptr[0]);
++        print_serial(",");
++        print_hex(ptr[1]);
++        print_serial("\n");
++    }
++
+     if (cld->lapic_id == 1) {
+         extern void tlb_test_ap(void);
+         tlb_test_ap();

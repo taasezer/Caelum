@@ -24,6 +24,7 @@
 // Mapping Permissions (Architecture Independent Constants)
 // ---------------------------------------------------------
 
+#define VM_PROT_NONE    0
 #define VM_PROT_READ    (1 << 0)
 #define VM_PROT_WRITE   (1 << 1)
 #define VM_PROT_EXECUTE (1 << 2)
@@ -52,5 +53,87 @@ static inline bool is_user_range_valid(uint64_t start, uint64_t size) {
     if (end < start) return false;
     return is_user_address(start) && is_user_address(end);
 }
+
+#include "object.h"
+#include "sync/spinlock.h"
+
+// ---------------------------------------------------------
+// Virtual Memory Objects (VMO)
+// ---------------------------------------------------------
+
+typedef enum {
+    VMO_TYPE_ANON,
+    VMO_TYPE_PHYSICAL
+} vmo_type_t;
+
+typedef struct vmo {
+    struct kobject kobj; // Base object for refcounting
+
+    vmo_type_t type;
+    uint64_t size;       // Must be page-aligned
+    
+    spinlock_t lock;
+
+    // For ANON VMOs in Phase 37, we will eagerly allocate an array of physical frames
+    // In Phase 38 this would become a radix tree or hash table for sparse demand paging.
+    uint64_t* frames;    
+    uint64_t num_frames;
+
+    struct vmo* parent;  // For COW
+    
+    // For PHYSICAL VMOs
+    uint64_t base_phys;
+} vmo_t;
+
+// ---------------------------------------------------------
+// Virtual Memory Areas (VMA)
+// ---------------------------------------------------------
+
+typedef struct vma {
+    uint64_t vaddr;
+    uint64_t size;       // Page-aligned
+    uint32_t prot;       // VM_PROT_* flags
+    
+    vmo_t* vmo;          // Backing object
+    uint64_t vmo_offset; // Offset into the VMO
+
+    struct vma* next;    // Next VMA in the space (linked list for now)
+} vma_t;
+
+// ---------------------------------------------------------
+// Virtual Memory Space (vm_space_t)
+// ---------------------------------------------------------
+
+typedef struct vm_space {
+    uint64_t pml4_phys;  // Hardware page directory
+    spinlock_t lock;
+    vma_t* vma_list;     // Head of VMA list
+} vm_space_t;
+
+// ---------------------------------------------------------
+// Core VMM API
+// ---------------------------------------------------------
+
+void vmm_init(void);
+
+// VM Space API
+vm_space_t* vmm_create_space(void);
+void vmm_destroy_space(vm_space_t* space);
+
+// VMO API
+vmo_t* vmo_create_anon(uint64_t size);
+vmo_t* vmo_create_physical(uint64_t base_phys, uint64_t size);
+void vmo_destroy(vmo_t* vmo); // Called automatically when refcount drops to 0
+
+vmo_t* vmo_clone(vmo_t* parent);
+
+// Map/Unmap/Protect/Remap API
+int vmm_map(vm_space_t* space, uint64_t vaddr, uint64_t size, uint32_t prot, vmo_t* vmo, uint64_t vmo_offset);
+int vmm_unmap(vm_space_t* space, uint64_t vaddr, uint64_t size);
+int vmm_protect(vm_space_t* space, uint64_t vaddr, uint64_t size, uint32_t prot);
+int vmm_remap(vm_space_t* space, uint64_t old_vaddr, uint64_t old_size, uint64_t new_vaddr, uint64_t new_size);
+
+// Phase 38 Page Fault Handler
+int page_fault_handler(uint64_t cr2, uint64_t error_code);
 
 #endif // VMM_H

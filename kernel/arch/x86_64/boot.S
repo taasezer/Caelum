@@ -37,6 +37,13 @@ _start:
     # Call Kernel Heap Slab allocator initialization (Phase 32)
     call slab_init
 
+    # Call Virtual Memory Manager initialization
+    call vmm_init
+
+    # Call Process and Thread initialization
+    call process_subsystem_init
+    call thread_subsystem_init
+
     # Call ACPI initialization (Phase 17)
     call acpi_init
 

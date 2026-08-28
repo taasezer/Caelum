@@ -4,6 +4,7 @@
 .global ap_trampoline
 .extern init_gdt
 .extern init_idt
+.extern idt_descriptor
 .extern os_cr3
 .extern ap_main
 
@@ -38,8 +39,8 @@ ap_trampoline:
     and rax, ~( (1 << 2) | (1 << 3) )
     mov cr0, rax
 
-    # Initialize IDT
-    call init_idt
+    # Load IDT descriptor (IDT is already populated by BSP)
+    lidt [rip + idt_descriptor]
 
     # Restore cpu_local_data pointer to RDI
     pop rdi

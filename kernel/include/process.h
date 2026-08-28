@@ -19,6 +19,7 @@ typedef struct process {
     
     uint64_t pid;
     uint64_t pml4_phys; // Physical address of page directory (address space)
+    struct vm_space* space; // Pointer to the VMM space abstraction
 
     spinlock_t lock; // Protects state and parent pointer
     process_state_t state;

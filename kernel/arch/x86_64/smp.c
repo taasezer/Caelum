@@ -13,9 +13,11 @@ extern uint64_t hhdm_offset;
 extern uint64_t lapic_addr;
 extern void ap_trampoline(void); // Defined in assembly
 
+uint64_t active_cpu_count = 0;
+
 static volatile int print_lock = 0;
 
-static void lapic_write(uint32_t reg, uint32_t val) {
+void lapic_write(uint32_t reg, uint32_t val) {
     volatile uint32_t* ptr = (volatile uint32_t*)(lapic_addr + hhdm_offset + reg);
     *ptr = val;
 }
@@ -23,6 +25,12 @@ static void lapic_write(uint32_t reg, uint32_t val) {
 static uint32_t lapic_read(uint32_t reg) {
     volatile uint32_t* ptr = (volatile uint32_t*)(lapic_addr + hhdm_offset + reg);
     return *ptr;
+}
+
+void lapic_init_core(void) {
+    lapic_write(0xF0, lapic_read(0xF0) | 0x100 | 0xFF); // Enable LAPIC, spurious vector 255
+    lapic_write(0x80, 0); // Clear TPR
+    lapic_write(0xB0, 0); // Send EOI
 }
 
 void lapic_send_ipi(uint32_t target_lapic_id, uint8_t vector) {
@@ -72,6 +80,9 @@ void kernel_print(const char* str) {
 }
 
 void smp_init(void) {
+    extern void paging_init(void);
+    paging_init();
+
     if (!smp_request.response) {
         acquire_print_lock();
         print_smp("NO SMP RESPONSE\n");
@@ -79,7 +90,10 @@ void smp_init(void) {
         return;
     }
 
+    lapic_init_core(); // BSP lapic init
+
     uint64_t cpu_count = smp_request.response->cpu_count;
+    active_cpu_count = cpu_count;
     
     acquire_print_lock();
     print_smp("SMP CPU COUNT: ");
@@ -143,9 +157,14 @@ void smp_init(void) {
     acquire_print_lock();
     print_smp("CAELUM SMP INIT SUCCESS\n");
     release_print_lock();
+    
+    extern void tlb_test_bsp(void);
+    tlb_test_bsp();
 }
 
 void ap_main(struct cpu_local_data* cld) {
+    lapic_init_core(); // AP lapic init
+    
     acquire_print_lock();
     print_smp("AP STARTED, LAPIC ID: ");
     print_hex(cld->lapic_id);
@@ -154,8 +173,28 @@ void ap_main(struct cpu_local_data* cld) {
     extern void syscall_init_cpu(void);
     syscall_init_cpu();
 
+    if (cld->lapic_id == 2) {
+        extern uint8_t idt_table[];
+        uint64_t* ptr = (uint64_t*)&idt_table[253 * 16];
+        acquire_print_lock();
+        print_smp("AP 2 IDT:");
+        print_hex(ptr[0]);
+        print_smp(",");
+        print_hex(ptr[1]);
+        print_smp("\n");
+        release_print_lock();
+    }
+
+    // Enable interrupts on the AP so it can receive IPIs!
+    __asm__ volatile ("sti");
+
+    if (cld->lapic_id == 1) {
+        extern void tlb_test_ap(void);
+        tlb_test_ap();
+    }
+
     while (1) {
-        __asm__ volatile ("cli; hlt");
+        __asm__ volatile ("sti; hlt");
     }
 }
 

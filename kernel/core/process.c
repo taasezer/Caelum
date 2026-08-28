@@ -1,6 +1,7 @@
 #include "../include/process.h"
 #include "../include/sync/atomic.h"
 #include "../include/sync/rwlock.h"
+#include "../include/vmm.h"
 #include <stddef.h>
 
 #define MAX_PROCESSES 64
@@ -56,29 +57,11 @@ process_t* process_create(process_t* parent) {
     spinlock_init(&proc->lock);
     proc->state = PROCESS_STATE_CREATED;
     proc->parent = parent;
-    // Allocate an independent PML4 for the new process
-    extern void* pmm_alloc(void);
-    extern uint64_t hhdm_offset;
     extern uint64_t os_cr3;
-    
-    void* new_pml4_phys = pmm_alloc();
-    if (new_pml4_phys != NULL) {
-        uint64_t* new_pml4 = (uint64_t*)(hhdm_offset + (uint64_t)new_pml4_phys);
-        uint64_t* kernel_pml4 = (uint64_t*)(hhdm_offset + os_cr3);
-        
-        // Zero the lower half (user space)
-        for (int i = 0; i < 256; i++) {
-            new_pml4[i] = 0;
-        }
-        
-        // Copy the upper half (kernel space) from the OS CR3
-        for (int i = 256; i < 512; i++) {
-            new_pml4[i] = kernel_pml4[i];
-        }
-        
-        proc->pml4_phys = (uint64_t)new_pml4_phys;
+    proc->space = vmm_create_space();
+    if (proc->space) {
+        proc->pml4_phys = proc->space->pml4_phys;
     } else {
-        // Fallback if OOM (should not happen in testing)
         proc->pml4_phys = os_cr3;
     }
     
