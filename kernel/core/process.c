@@ -137,10 +137,59 @@ void process_exit(process_t* proc) {
     if (parent) {
         kobject_release(&parent->kobj);
     }
+    
+    // Free address space
+    if (proc->space) {
+        vmm_destroy_space(proc->space);
+        proc->space = NULL;
+    }
 }
 
 uint64_t process_get_pid(process_t* proc) {
     if (!proc) return 0;
     // pid is constant for the lifetime of the process object
     return proc->pid;
+}
+
+// Phase 40: Memory Reclamation
+void process_oom_kill_largest(void) {
+    extern void print_serial(const char* str);
+    extern void print_hex(uint64_t val);
+    
+    print_serial("[OOM] Out of memory! Invoking OOM killer...\n");
+    
+    uint64_t flags = rwlock_write_acquire_irqsave(&process_table_lock);
+    
+    process_t* victim = NULL;
+    uint64_t max_rss = 0;
+    
+    for (int i = 0; i < MAX_PROCESSES; i++) {
+        process_t* proc = &process_table[i];
+        if (proc->pid != 0 && proc->state != PROCESS_STATE_DEAD && proc->space) {
+            uint64_t rss = proc->space->rss_frames;
+            if (rss > max_rss) {
+                max_rss = rss;
+                victim = proc;
+            }
+        }
+    }
+    
+    if (victim) {
+        kobject_retain(&victim->kobj);
+    }
+    
+    rwlock_write_release_irqrestore(&process_table_lock, flags);
+    
+    if (victim) {
+        print_serial("[OOM] Killing PID ");
+        print_hex(victim->pid);
+        print_serial(" with RSS ");
+        print_hex(max_rss);
+        print_serial(" frames\n");
+        
+        process_exit(victim);
+        kobject_release(&victim->kobj);
+    } else {
+        print_serial("[OOM] No killable userspace processes found! System will panic.\n");
+    }
 }

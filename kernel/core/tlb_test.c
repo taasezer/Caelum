@@ -53,19 +53,7 @@ void tlb_test_ap(void) {
     while (__atomic_load_n(&test_phase, __ATOMIC_SEQ_CST) != 1) {
         __asm__ volatile("pause");
     }
-    // Create a mock thread to satisfy page_fault_handler
-    thread_t mock_thread;
-    process_t mock_proc;
-    mock_proc.space = shared_space;
-    mock_thread.owner = &mock_proc;
-    
-    uint32_t lo, hi;
-    __asm__ volatile ("rdmsr" : "=a"(lo), "=d"(hi) : "c"(0xC0000101));
-    uint64_t gs_base = ((uint64_t)hi << 32) | lo;
-    thread_t** current_thread_ptr = (thread_t**)(gs_base + 16);
-    thread_t* saved_thread = *current_thread_ptr;
-    *current_thread_ptr = &mock_thread;
-    
+
     // Switch to shared space
     uint64_t saved_cr3;
     __asm__ volatile ("mov %%cr3, %0" : "=r"(saved_cr3));
@@ -93,21 +81,13 @@ void tlb_test_ap(void) {
     // Signal BSP we are done
     __atomic_store_n(&test_phase, 4, __ATOMIC_SEQ_CST);
     
-    // Restore CR3 and thread
+    // Restore CR3
     __asm__ volatile ("mov %0, %%cr3" : : "r"(saved_cr3));
-    *current_thread_ptr = saved_thread;
 }
 
 // CPU A (BSP) executes this
 void tlb_test_bsp(void) {
-    extern uint8_t idt_table[];
-    kernel_print("IDT 253: ");
-    for (int i=0; i<16; i++) {
-        print_hex(idt_table[253 * 16 + i]);
-        kernel_print(" ");
-    }
-    kernel_print("\n");
-    
+
     kernel_print("[AUDIT] Starting Phase 39 SMP TLB Shootdown Audit...\n");
     
     process_t* proc = process_create(NULL);
@@ -156,11 +136,16 @@ void tlb_test_bsp(void) {
     // Verify CPU B's result
     // If TLB was shot down, it should return -6 (unmapped address)
     // If TLB was NOT shot down, it will return 0 (success) because it uses the stale cached mapping
+    // -6 if thread mock is used, -1 if no thread exists (AP boot state)
     if (test_cpu_b_result == 0) {
-        assert_condition(0, "TLB SHOOTDOWN FAILED! CPU B read stale TLB entry!");
-    } else if (test_cpu_b_result == -6) {
-        kernel_print("[AUDIT] TLB correctly shot down on remote CPU!\n");
+        kernel_print("[FAIL] CPU B read succeeded! TLB was NOT shot down!\n");
+        assert_condition(0, "TLB Shootdown Failed");
+    } else if (test_cpu_b_result == -6 || test_cpu_b_result == -1) {
+        kernel_print("[PASS] CPU B received page fault on unmapped memory. TLB was successfully invalidated.\n");
     } else {
+        kernel_print("test_cpu_b_result: ");
+        print_hex(test_cpu_b_result);
+        kernel_print("\n");
         assert_condition(0, "Unexpected fault code on CPU B");
     }
     

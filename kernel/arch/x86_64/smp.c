@@ -173,17 +173,6 @@ void ap_main(struct cpu_local_data* cld) {
     extern void syscall_init_cpu(void);
     syscall_init_cpu();
 
-    if (cld->lapic_id == 2) {
-        extern uint8_t idt_table[];
-        uint64_t* ptr = (uint64_t*)&idt_table[253 * 16];
-        acquire_print_lock();
-        print_smp("AP 2 IDT:");
-        print_hex(ptr[0]);
-        print_smp(",");
-        print_hex(ptr[1]);
-        print_smp("\n");
-        release_print_lock();
-    }
 
     // Enable interrupts on the AP so it can receive IPIs!
     __asm__ volatile ("sti");

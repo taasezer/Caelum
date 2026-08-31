@@ -108,6 +108,7 @@ typedef struct vm_space {
     uint64_t pml4_phys;  // Hardware page directory
     spinlock_t lock;
     vma_t* vma_list;     // Head of VMA list
+    uint64_t rss_frames; // Phase 40: Track mapped physical pages for OOM
 } vm_space_t;
 
 // ---------------------------------------------------------

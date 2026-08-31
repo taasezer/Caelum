@@ -299,3 +299,39 @@ void kfree(void* ptr) {
         while(1);
     }
 }
+
+// Phase 40: Memory Reclamation
+// Reclaims completely empty slabs from all caches and returns them to the PMM.
+// Returns the number of bytes reclaimed.
+uint64_t slab_reclaim(void) {
+    uint64_t reclaimed_bytes = 0;
+    
+    for (int i = 0; i < KMALLOC_SIZES_COUNT; i++) {
+        struct kmem_cache* cache = &kmalloc_caches[i];
+        
+        // Use trylock to avoid deadlocks if the reclaimer was called
+        // from within a PMM allocation that already holds this lock!
+        uint64_t flags = spinlock_irq_save();
+        if (!spinlock_try_acquire(&cache->lock)) {
+            spinlock_irq_restore(flags);
+            continue;
+        }
+        
+        struct slab_header* slab = cache->slabs_free;
+        cache->slabs_free = NULL; // Take them all
+        
+        spinlock_release_irqrestore(&cache->lock, flags);
+        
+        // Free them to PMM
+        while (slab) {
+            struct slab_header* next = slab->next;
+            // Get physical address by subtracting HHDM offset
+            void* phys = (void*)((uint64_t)slab - hhdm_offset);
+            pmm_free(phys);
+            reclaimed_bytes += 4096;
+            slab = next;
+        }
+    }
+    
+    return reclaimed_bytes;
+}

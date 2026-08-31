@@ -140,6 +140,7 @@ vm_space_t* vmm_create_space(void) {
     
     spinlock_init(&space->lock);
     space->vma_list = NULL;
+    space->rss_frames = 0; // Phase 40
     return space;
 }
 
@@ -148,7 +149,9 @@ void vmm_destroy_space(vm_space_t* space) {
     while (current) {
         vma_t* next = current->next;
         for (uint64_t v = current->vaddr; v < current->vaddr + current->size; v += 4096) {
-            paging_unmap(space->pml4_phys, v);
+            if (paging_unmap(space->pml4_phys, v) == 0) {
+                __atomic_fetch_sub(&space->rss_frames, 1, __ATOMIC_SEQ_CST);
+            }
         }
         if (current->vmo) {
             vmo_destroy(current->vmo);
@@ -226,7 +229,9 @@ int vmm_map(vm_space_t* space, uint64_t vaddr, uint64_t size, uint32_t prot, vmo
             
             if (phys) {
                 int res = paging_map(space->pml4_phys, vaddr + offset, phys, eff_prot);
-                if (res < 0) {
+                if (res == 0) {
+                    __atomic_fetch_add(&space->rss_frames, 1, __ATOMIC_SEQ_CST);
+                } else if (res < 0) {
                     spinlock_release(&space->lock);
                     return -9;
                 }
@@ -254,7 +259,9 @@ int vmm_unmap(vm_space_t* space, uint64_t vaddr, uint64_t size) {
             else space->vma_list = curr->next;
             
             for (uint64_t v = curr->vaddr; v < curr->vaddr + curr->size; v += 4096) {
-                paging_unmap(space->pml4_phys, v);
+                if (paging_unmap(space->pml4_phys, v) == 0) {
+                    __atomic_fetch_sub(&space->rss_frames, 1, __ATOMIC_SEQ_CST);
+                }
             }
             
             tlb_shootdown(space, curr->vaddr, curr->size);
@@ -310,7 +317,9 @@ int vmm_remap(vm_space_t* space, uint64_t old_vaddr, uint64_t old_size, uint64_t
     }
     
     for (uint64_t v = old_vaddr; v < old_vaddr + old_size; v += 4096) {
-        paging_unmap(space->pml4_phys, v);
+        if (paging_unmap(space->pml4_phys, v) == 0) {
+            __atomic_fetch_sub(&space->rss_frames, 1, __ATOMIC_SEQ_CST);
+        }
     }
     
     tlb_shootdown(space, old_vaddr, old_size);
@@ -338,7 +347,11 @@ int vmm_remap(vm_space_t* space, uint64_t old_vaddr, uint64_t old_size, uint64_t
                 }
             }
             
-            if (phys) paging_map(space->pml4_phys, new_vaddr + offset, phys, eff_prot);
+            if (phys) {
+                if (paging_map(space->pml4_phys, new_vaddr + offset, phys, eff_prot) == 0) {
+                    __atomic_fetch_add(&space->rss_frames, 1, __ATOMIC_SEQ_CST);
+                }
+            }
         }
     }
     
@@ -362,13 +375,19 @@ int vmm_protect(vm_space_t* space, uint64_t vaddr, uint64_t size, uint32_t prot)
                 for (uint64_t offset = 0; offset < size; offset += 4096) {
                     uint64_t phys = paging_get_phys(space->pml4_phys, vaddr + offset);
                     if (phys) {
-                        paging_unmap(space->pml4_phys, vaddr + offset);
-                        paging_map(space->pml4_phys, vaddr + offset, phys, prot);
+                        if (paging_unmap(space->pml4_phys, vaddr + offset) == 0) {
+                            __atomic_fetch_sub(&space->rss_frames, 1, __ATOMIC_SEQ_CST);
+                        }
+                        if (paging_map(space->pml4_phys, vaddr + offset, phys, prot) == 0) {
+                            __atomic_fetch_add(&space->rss_frames, 1, __ATOMIC_SEQ_CST);
+                        }
                     }
                 }
             } else {
                 for (uint64_t offset = 0; offset < size; offset += 4096) {
-                    paging_unmap(space->pml4_phys, vaddr + offset);
+                    if (paging_unmap(space->pml4_phys, vaddr + offset) == 0) {
+                        __atomic_fetch_sub(&space->rss_frames, 1, __ATOMIC_SEQ_CST);
+                    }
                 }
             }
             
@@ -456,16 +475,28 @@ int page_fault_handler(uint64_t cr2, uint64_t error_code) {
                         }
                         
                         curr->vmo->frames[frame_idx] = new_frame;
-                        paging_unmap(space->pml4_phys, page_vaddr);
-                        paging_map(space->pml4_phys, page_vaddr, new_frame, curr->prot);
+                        if (paging_unmap(space->pml4_phys, page_vaddr) == 0) {
+                            __atomic_fetch_sub(&space->rss_frames, 1, __ATOMIC_SEQ_CST);
+                        }
+                        if (paging_map(space->pml4_phys, page_vaddr, new_frame, curr->prot) == 0) {
+                            __atomic_fetch_add(&space->rss_frames, 1, __ATOMIC_SEQ_CST);
+                        }
+                        
+                        tlb_shootdown(space, page_vaddr, 4096);
                         
                         spinlock_release(&space->lock);
                         return 0;
                     } else {
                         // Read fault, and parent has it: Map parent read-only
-                        paging_unmap(space->pml4_phys, page_vaddr);
+                        if (paging_unmap(space->pml4_phys, page_vaddr) == 0) {
+                            __atomic_fetch_sub(&space->rss_frames, 1, __ATOMIC_SEQ_CST);
+                        }
                         uint32_t eff_prot = curr->prot & ~VM_PROT_WRITE;
-                        paging_map(space->pml4_phys, page_vaddr, parent_phys, eff_prot);
+                        if (paging_map(space->pml4_phys, page_vaddr, parent_phys, eff_prot) == 0) {
+                            __atomic_fetch_add(&space->rss_frames, 1, __ATOMIC_SEQ_CST);
+                        }
+                        
+                        tlb_shootdown(space, page_vaddr, 4096);
                         
                         spinlock_release(&space->lock);
                         return 0;
@@ -473,8 +504,14 @@ int page_fault_handler(uint64_t cr2, uint64_t error_code) {
                 } else {
                     // We have our own frame! But why did we fault? 
                     // Most likely it just wasn't mapped yet because of lazy vmm_map.
-                    paging_unmap(space->pml4_phys, page_vaddr);
-                    paging_map(space->pml4_phys, page_vaddr, curr->vmo->frames[frame_idx], curr->prot);
+                    if (paging_unmap(space->pml4_phys, page_vaddr) == 0) {
+                        __atomic_fetch_sub(&space->rss_frames, 1, __ATOMIC_SEQ_CST);
+                    }
+                    if (paging_map(space->pml4_phys, page_vaddr, curr->vmo->frames[frame_idx], curr->prot) == 0) {
+                        __atomic_fetch_add(&space->rss_frames, 1, __ATOMIC_SEQ_CST);
+                    }
+                    
+                    tlb_shootdown(space, page_vaddr, 4096);
                     
                     spinlock_release(&space->lock);
                     return 0;
@@ -482,8 +519,14 @@ int page_fault_handler(uint64_t cr2, uint64_t error_code) {
             } else if (curr->vmo->type == VMO_TYPE_PHYSICAL) {
                 // Physical demand paging
                 uint64_t phys = curr->vmo->base_phys + curr->vmo_offset + offset;
-                paging_unmap(space->pml4_phys, page_vaddr);
-                paging_map(space->pml4_phys, page_vaddr, phys, curr->prot);
+                if (paging_unmap(space->pml4_phys, page_vaddr) == 0) {
+                    __atomic_fetch_sub(&space->rss_frames, 1, __ATOMIC_SEQ_CST);
+                }
+                if (paging_map(space->pml4_phys, page_vaddr, phys, curr->prot) == 0) {
+                    __atomic_fetch_add(&space->rss_frames, 1, __ATOMIC_SEQ_CST);
+                }
+                
+                tlb_shootdown(space, page_vaddr, 4096);
                 
                 spinlock_release(&space->lock);
                 return 0;

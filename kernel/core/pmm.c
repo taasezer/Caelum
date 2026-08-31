@@ -135,12 +135,46 @@ void* pmm_alloc(void) {
         }
     }
     
-    spinlock_release(&pmm_lock);
-    spinlock_irq_restore(flags);
-    
     if (allocated_frame == (uint64_t)-1) {
-        // OOM semantics per ADR-0008: returning NULL physical address (0x0)
-        return (void*)0x0;
+        // Phase 40: Direct Synchronous Reclaim
+        spinlock_release(&pmm_lock);
+        spinlock_irq_restore(flags);
+        
+        extern uint64_t slab_reclaim(void);
+        uint64_t reclaimed = slab_reclaim();
+        if (reclaimed > 0) {
+            // Recursively try again (safe because we freed something)
+            return pmm_alloc();
+        }
+        
+        // If slab_reclaim failed, invoke the OOM Killer
+        extern void process_oom_kill_largest(void);
+        process_oom_kill_largest();
+        
+        // Try one last time. OOM killer is synchronous and should have freed pages.
+        flags = spinlock_irq_save();
+        spinlock_acquire(&pmm_lock);
+        
+        for (uint64_t i = 0; i < pmm_max_frames; i++) {
+            if (!bitmap_test(i)) {
+                bitmap_set(i);
+                pmm_last_scanned = i + 1;
+                pmm_free_frames--;
+                allocated_frame = i;
+                break;
+            }
+        }
+        
+        spinlock_release(&pmm_lock);
+        spinlock_irq_restore(flags);
+        
+        if (allocated_frame == (uint64_t)-1) {
+            print_serial("KERNEL PANIC: OUT OF MEMORY AND OOM KILLER FAILED!\n");
+            while (1) { __asm__ volatile("cli; hlt"); }
+        }
+    } else {
+        spinlock_release(&pmm_lock);
+        spinlock_irq_restore(flags);
     }
     
     void* phys_ptr = (void*)(allocated_frame * 4096);
