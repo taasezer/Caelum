@@ -1,0 +1,6 @@
+*.o
+*.elf
+*.iso
+qemu_output.txt
+qemu_stdout.log
+qemu_stderr.log
