@@ -8,6 +8,24 @@ struct limine_smp_info;
 
 struct thread;
 
+struct tss {
+    uint32_t reserved0;
+    uint64_t rsp0;
+    uint64_t rsp1;
+    uint64_t rsp2;
+    uint64_t reserved1;
+    uint64_t ist1, ist2, ist3, ist4, ist5, ist6, ist7;
+    uint64_t reserved2;
+    uint16_t reserved3;
+    uint16_t iopb_offset;
+} __attribute__((packed));
+
+struct gdt_ptr {
+    uint16_t limit;
+    uint64_t base;
+} __attribute__((packed));
+
+
 struct cpu_local_data {
     uint32_t cpu_id;
     uint32_t lapic_id;
@@ -20,10 +38,17 @@ struct cpu_local_data {
     uint64_t scratch_rsp;
     
     // Phase 26: Safe thread termination stack
-    uint8_t graveyard_stack[4096] __attribute__((aligned(16)));
+    uint64_t graveyard_stack_top;
 
     // Phase 34: NUMA architecture
     uint32_t numa_node_id;
+    
+    // Phase 42: Safe user memory copy recovery
+    uint64_t fault_recovery_rip;
+    
+    // Per-CPU GDT and TSS
+    uint64_t gdt[7];
+    struct tss tss;
 };
 
 void smp_init(void);

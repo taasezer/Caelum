@@ -12,7 +12,7 @@ static spinlock_t pmm_lock = SPINLOCK_INIT;
 static uint64_t* pmm_bitmap = NULL;
 static uint64_t pmm_bitmap_size_bytes = 0;
 static uint64_t pmm_max_frames = 0;
-static uint64_t pmm_free_frames = 0;
+uint64_t pmm_free_frames = 0;
 static uint64_t pmm_last_scanned = 0;
 
 static inline void bitmap_set(uint64_t bit) {

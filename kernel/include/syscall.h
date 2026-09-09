@@ -41,6 +41,10 @@
 #define SYS_YIELD         (SYSCALL_FAMILY_THREAD  | 0x01)
 #define SYS_FEATURE_CHECK (SYSCALL_FAMILY_SYSINFO | 0x01)
 
+#define SYS_IPC_CREATE    (SYSCALL_FAMILY_IPC | 0x01)
+#define SYS_IPC_SEND      (SYSCALL_FAMILY_IPC | 0x02)
+#define SYS_IPC_RECV      (SYSCALL_FAMILY_IPC | 0x03)
+
 /* Feature Check Categories (for SYS_FEATURE_CHECK) */
 #define FEATURE_CATEGORY_SYSCALL_FAMILY 1 /* Arg1: Family Base ID. Returns 1 if supported. */
 

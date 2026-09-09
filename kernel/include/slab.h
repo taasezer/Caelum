@@ -53,6 +53,8 @@ struct kmem_cache* kmem_cache_create(const char* name, size_t size, size_t align
 void* kmem_cache_alloc(struct kmem_cache* cache);
 void kmem_cache_free(struct kmem_cache* cache, void* ptr);
 
+#define KMALLOC_MAX_SIZE 2048
+
 void* kmalloc(size_t size);
 void kfree(void* ptr);
 

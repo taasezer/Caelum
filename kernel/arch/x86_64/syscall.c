@@ -58,6 +58,7 @@ void syscall_init_cpu(void) {
 #include "../../include/error.h"
 #include "../../include/thread.h"
 #include "../../include/process.h"
+#include "../../include/ipc.h"
 
 // Returns 1 if valid, 0 if invalid
 int validate_user_ptr(const void* ptr, uint64_t size) {
@@ -102,7 +103,7 @@ static int64_t sys_exit(int64_t status) {
         
         // Switch to the graveyard stack to safely release the thread
         struct cpu_local_data* cld = (struct cpu_local_data*)gs_base;
-        uint64_t graveyard_rsp = (uint64_t)cld->graveyard_stack + sizeof(cld->graveyard_stack);
+        uint64_t graveyard_rsp = cld->graveyard_stack_top;
         
         extern void thread_reap_and_halt(thread_t* thread, uint64_t new_rsp);
         thread_reap_and_halt(current, graveyard_rsp);
@@ -116,6 +117,7 @@ static int64_t sys_feature_check(uint64_t category, uint64_t feature) {
             case SYSCALL_FAMILY_PROCESS:
             case SYSCALL_FAMILY_THREAD:
             case SYSCALL_FAMILY_SYSINFO:
+            case SYSCALL_FAMILY_IPC:
                 return 1; // Supported
             default:
                 return 0; // Not supported
@@ -137,6 +139,15 @@ void syscall_handler(struct syscall_frame* frame) {
             break;
         case SYS_FEATURE_CHECK:
             result = sys_feature_check(frame->rdi, frame->rsi);
+            break;
+        case SYS_IPC_CREATE:
+            result = sys_ipc_create((handle_t*)frame->rdi, (handle_t*)frame->rsi);
+            break;
+        case SYS_IPC_SEND:
+            result = sys_ipc_send((handle_t)frame->rdi, (const void*)frame->rsi, (uint32_t)frame->rdx, (const handle_t*)frame->r10, (uint32_t)frame->r8);
+            break;
+        case SYS_IPC_RECV:
+            result = sys_ipc_recv((handle_t)frame->rdi, (void*)frame->rsi, (uint32_t*)frame->rdx, (handle_t*)frame->r10, (uint32_t*)frame->r8);
             break;
         default:
             kernel_print("Unknown syscall: ");

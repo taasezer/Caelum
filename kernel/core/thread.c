@@ -172,7 +172,7 @@ void thread_return_handler(void) {
     
     // Get cpu_local_data to access the embedded graveyard stack
     struct cpu_local_data* cld = (struct cpu_local_data*)gs_base;
-    uint64_t graveyard_rsp = (uint64_t)cld->graveyard_stack + sizeof(cld->graveyard_stack);
+    uint64_t graveyard_rsp = cld->graveyard_stack_top;
     
     extern void thread_reap_and_halt(thread_t* thread, uint64_t new_rsp);
     thread_reap_and_halt(current, graveyard_rsp);
@@ -187,6 +187,10 @@ void thread_switch(thread_t* prev, thread_t* next) {
     uint64_t gs_base = ((uint64_t)hi << 32) | lo;
     thread_t** current_thread_ptr = (thread_t**)(gs_base + 16);
     *current_thread_ptr = next;
+    
+    // Phase 42: Update RSP0 for Ring-3 exception handling
+    struct cpu_local_data* cld = (struct cpu_local_data*)gs_base;
+    cld->tss.rsp0 = next->kernel_stack_base + 8192;
     
     // FPU State Save/Restore
     __asm__ volatile ("fxsave %0" : "=m"(prev->fpu_state));
@@ -208,6 +212,25 @@ thread_t* thread_get_current(void) {
     uint64_t gs_base = ((uint64_t)hi << 32) | lo;
     if (!gs_base) return NULL;
     
-    thread_t** current_thread_ptr = (thread_t**)(gs_base + 16);
-    return *current_thread_ptr;
+    struct cpu_local_data* cld = (struct cpu_local_data*)gs_base;
+    return cld->current_thread;
+}
+
+// Phase 40: Used by OOM killer to avoid destroying actively executing processes.
+// True if the process has any threads in THREAD_STATE_RUNNING.
+bool process_has_active_threads(struct process* proc) {
+    if (!proc) return false;
+    
+    uint64_t flags = rwlock_read_acquire_irqsave(&thread_table_lock);
+    bool active = false;
+    for (int i = 0; i < MAX_THREADS; i++) {
+        if (thread_table[i].tid != 0 && thread_table[i].owner == proc) {
+            if (thread_table[i].state == THREAD_STATE_RUNNING) {
+                active = true;
+                break;
+            }
+        }
+    }
+    rwlock_read_release_irqrestore(&thread_table_lock, flags);
+    return active;
 }

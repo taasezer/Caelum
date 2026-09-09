@@ -61,6 +61,55 @@ void slab_init(void) {
     print_serial("CAELUM SLAB INIT SUCCESS\n");
 }
 
+// Phase 40: Slab Reclaim Test
+extern uint64_t slab_reclaim(void);
+
+void test_slab_reclaim(void) {
+    extern void print_serial(const char* str);
+    extern void print_hex(uint64_t val);
+    
+    print_serial("[TEST] Running Slab Reclaim Adversarial Test...\n");
+    
+    struct kmem_cache* cache = kmem_cache_create("test_reclaim_cache", 32, 8);
+    
+    // Allocate enough objects to force multiple slabs to be allocated
+    // 32 byte objects. A 4096 byte slab holds ~126 objects.
+    void* objs[300];
+    for (int i = 0; i < 300; i++) {
+        objs[i] = kmem_cache_alloc(cache);
+    }
+    
+    // We now have at least 3 slabs allocated for this cache.
+    // Free the first 2 slabs completely (objects 0 to 255)
+    for (int i = 0; i < 256; i++) {
+        kfree(objs[i]);
+    }
+    // Keep the third slab partially occupied (do not free 256-299)
+    
+    extern uint64_t pmm_free_frames;
+    uint64_t initial_frames = pmm_free_frames;
+    
+    // Trigger reclaim
+    uint64_t reclaimed = slab_reclaim();
+    
+    uint64_t after_frames = pmm_free_frames;
+    
+    print_serial("[TEST] Reclaimed frames: ");
+    print_hex(reclaimed);
+    
+    if (reclaimed > 0 && after_frames > initial_frames) {
+        print_serial("[TEST] SLAB RECLAIM SUCCESS: Empty slabs were released to PMM.\n");
+    } else {
+        print_serial("[TEST] SLAB RECLAIM FAILURE: Slabs were not reclaimed!\n");
+    }
+    
+    // Clean up
+    for (int i = 256; i < 300; i++) {
+        kfree(objs[i]);
+    }
+    // Note: cache destruction is not implemented in Caelum yet, so it leaks the cache struct, which is fine for a test.
+}
+
 struct kmem_cache* kmem_cache_create(const char* name, size_t size, size_t align) {
     // For now, if a driver creates a cache, we can just return a generic kmalloc cache
     // that fits the size. In a full SLUB, we would dynamically allocate `kmem_cache`.
@@ -253,16 +302,18 @@ void kmem_cache_free(struct kmem_cache* cache, void* ptr) {
     // Now check if it's completely empty. It could be empty if was_full is false, 
     // OR if was_full is true AND objects_per_slab == 1.
     if (slab->free_count == cache->objects_per_slab) {
-        // Move from partial to free (give back to PMM)
+        // Remove from slabs_partial
         if (slab->prev) slab->prev->next = slab->next;
         else cache->slabs_partial = slab->next;
         
         if (slab->next) slab->next->prev = slab->prev;
-        
-        // To prevent fragmentation and memory leaks, we immediately give empty slabs back to PMM
-        uint64_t phys_addr = (uint64_t)slab - hhdm_offset;
-        slab->magic = 0; // Invalidate
-        pmm_free((void*)phys_addr);
+
+        // Phase 40: Move to slabs_free instead of immediately freeing,
+        // so that memory is only reclaimed under pressure via slab_reclaim().
+        slab->next = cache->slabs_free;
+        slab->prev = NULL;
+        if (cache->slabs_free) cache->slabs_free->prev = slab;
+        cache->slabs_free = slab;
     }
     
     spinlock_release(&cache->lock);

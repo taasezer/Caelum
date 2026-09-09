@@ -169,6 +169,13 @@ isr3:
 isr14:
     # CPU pushed: SS, RSP, RFLAGS, CS, RIP, ERROR_CODE
     
+    # Check if we came from Ring 3 by testing CS on stack
+    # Error code is at RSP+0, RIP at RSP+8, CS at RSP+16
+    test qword ptr [rsp + 16], 3
+    jz .pf_from_kernel
+    swapgs
+.pf_from_kernel:
+    
     # Push registers
     push rax
     push rcx
@@ -211,16 +218,20 @@ isr14:
     cmp rax, 0
     je .pf_success
     
-    # If unhandled, check if there's a recovery hook
-    mov r8, [rip + test_fault_recovery_rip]
+    # If unhandled, check if there's a recovery hook in cpu_local_data (offset 4136)
+    # Using gs segment register directly
+    mov r8, gs:[4136]
     cmp r8, 0
     je .pf_panic
     
-    # Yes! Recovery. Store error code in actual_error and modify stack RIP
-    mov [rip + test_fault_actual_error], rax
-    
+    # Yes! Recovery. Modifying stack RIP to jump to the recovery handler.
+    # The recovery handler will clear the hook and return an error code itself.
     # The RIP on stack is at rsp + 15*8 + 8(error code) = rsp + 128
     mov [rsp + 128], r8
+    
+    # Also pass the error code in the saved RAX register (rsp + 112)
+    mov [rsp + 112], rax
+    
     jmp .pf_success
 
 .pf_success:
@@ -245,6 +256,11 @@ isr14:
     # Pop error code
     add rsp, 8
     
+    # Check if returning to Ring 3 — if so, swapgs back
+    test qword ptr [rsp + 8], 3
+    jz .pf_iret
+    swapgs
+.pf_iret:
     iretq
 
 .pf_panic:
@@ -259,6 +275,11 @@ isr14:
 .align 16
 isr253:
     # TLB Shootdown IPI does not push an error code.
+    # Check if we came from Ring 3 (CS at RSP+8 for no-error-code interrupt)
+    test qword ptr [rsp + 8], 3
+    jz .tlb_from_kernel
+    swapgs
+.tlb_from_kernel:
     # We must save caller-saved registers and align the stack.
     push rax
     push rcx
@@ -286,6 +307,12 @@ isr253:
     pop rdx
     pop rcx
     pop rax
+    
+    # Check if returning to Ring 3
+    test qword ptr [rsp + 8], 3
+    jz .tlb_iret
+    swapgs
+.tlb_iret:
     iretq
 
 

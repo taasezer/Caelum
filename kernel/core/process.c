@@ -166,6 +166,25 @@ void process_oom_kill_largest(void) {
     for (int i = 0; i < MAX_PROCESSES; i++) {
         process_t* proc = &process_table[i];
         if (proc->pid != 0 && proc->state != PROCESS_STATE_DEAD && proc->space) {
+            
+            // Phase 40: Safe OOM Victim Selection
+            // Caelum does not yet have safe cross-CPU thread termination.
+            // If we tear down a process's address space while it is executing on another CPU,
+            // that CPU will use-after-free the page tables and panic/triple fault.
+            // Therefore, we must skip any process that has threads currently in a RUNNING state.
+            extern bool process_has_active_threads(process_t* proc);
+            if (process_has_active_threads(proc)) {
+                continue;
+            }
+            
+            // Furthermore, we skip kernel memory usages.
+            // In Caelum, all userspace processes map their own PML4. 
+            // If pml4_phys == os_cr3, it is a kernel thread.
+            extern uint64_t os_cr3;
+            if (proc->pml4_phys == os_cr3) {
+                continue;
+            }
+            
             uint64_t rss = proc->space->rss_frames;
             if (rss > max_rss) {
                 max_rss = rss;
@@ -192,4 +211,88 @@ void process_oom_kill_largest(void) {
     } else {
         print_serial("[OOM] No killable userspace processes found! System will panic.\n");
     }
+}
+
+// Phase 40: OOM Victim Reclaim Test
+void test_oom_victim(void) {
+    extern void print_serial(const char* str);
+    extern void print_hex(uint64_t val);
+    
+    print_serial("[TEST] Running OOM Victim Adversarial Test...\n");
+    
+    // Create Process A (Small footprint)
+    process_t* proc_a = process_create(NULL);
+    // Create Process B (Large footprint)
+    process_t* proc_b = process_create(NULL);
+    
+    // Map 2 pages in A
+    vmo_t* vmo_a = vmo_create_anon(8192);
+    extern void* pmm_alloc(void);
+    vmo_a->frames[0] = (uint64_t)pmm_alloc();
+    vmo_a->frames[1] = (uint64_t)pmm_alloc();
+    vmm_map(proc_a->space, 0x1000000, 8192, VM_PROT_READ | VM_PROT_WRITE, vmo_a, 0);
+    
+    // Map 4 pages in B
+    vmo_t* vmo_b = vmo_create_anon(16384);
+    vmo_b->frames[0] = (uint64_t)pmm_alloc();
+    vmo_b->frames[1] = (uint64_t)pmm_alloc();
+    vmo_b->frames[2] = (uint64_t)pmm_alloc();
+    vmo_b->frames[3] = (uint64_t)pmm_alloc();
+    vmm_map(proc_b->space, 0x2000000, 16384, VM_PROT_READ | VM_PROT_WRITE, vmo_b, 0);
+    
+    // Verify RSS counts
+    if (proc_a->space->rss_frames != 2 || proc_b->space->rss_frames != 4) {
+        print_serial("[TEST] FAIL: Initial RSS accounting is incorrect.\n");
+        return;
+    }
+    
+    uint64_t pid_b = proc_b->pid;
+    
+    // Consume ALL physical memory to force OOM
+    print_serial("[TEST] Driving PMM to exhaustion to trigger OOM killer...\n");
+    
+    // We allocate until exhaustion. 
+    // We expect the OOM killer to select Process B and kill it, freeing its 4 pages and its page tables.
+    void* latest_ptr = NULL;
+    uint64_t iter = 0;
+    while (1) {
+        latest_ptr = pmm_alloc();
+        if (!latest_ptr) break; 
+        
+        // When pmm_alloc() internal logic invokes OOM, it will kill B.
+        // It will then retry the allocation. The retry will SUCCEED because B's memory was freed.
+        // After that, we keep allocating until we exhaust AGAIN. 
+        // Then it will kill A. Then it will exhaust AGAIN, and panic.
+        // But we want to stop after we verify it killed B.
+        
+        // Wait, how do we know it killed B without hooking?
+        // We can check proc_b->state after every allocation!
+        if (proc_b->state == PROCESS_STATE_DEAD) {
+            print_serial("[TEST] OOM killer successfully killed Process B!\n");
+            break;
+        }
+        iter++;
+    }
+    
+    if (proc_b->state != PROCESS_STATE_DEAD) {
+        print_serial("[TEST] FAIL: OOM killer did not select Process B!\n");
+        return;
+    }
+    
+    if (proc_a->state == PROCESS_STATE_DEAD) {
+        print_serial("[TEST] FAIL: OOM killer killed Process A instead of B!\n");
+        return;
+    }
+    
+    if (latest_ptr != NULL) {
+        print_serial("[TEST] SUCCESS: pmm_alloc() successfully acquired a reclaimed frame!\n");
+    } else {
+        print_serial("[TEST] FAIL: pmm_alloc() failed despite killing a process.\n");
+        return;
+    }
+    
+    print_serial("[TEST] OOM VICTIM RECLAIM TEST PASSED.\n");
+    
+    // Halt instead of returning so we don't proceed with 0 memory.
+    while (1) { __asm__ volatile("cli; hlt"); }
 }

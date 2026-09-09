@@ -1,4 +1,6 @@
 .intel_syntax noprefix
+
+
 .section .data
 
 .align 8
@@ -38,6 +40,8 @@ gdt_start:
     .byte 0b00100000 
     .byte 0
 
+
+
 gdt_end:
 
 .align 8
@@ -69,3 +73,4 @@ init_gdt:
 
 .reload_cs:
     ret
+

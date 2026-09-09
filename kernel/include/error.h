@@ -20,6 +20,8 @@ typedef int32_t err_t;
 #define ERR_BUSY            -8
 #define ERR_NOT_SUPPORTED   -9
 #define ERR_INTERNAL        -10
+#define ERR_WOULD_BLOCK     -11
+#define ERR_PEER_CLOSED     -12
 
 /* Rich Error Object */
 struct kerror {

@@ -1,5 +1,11 @@
 #include "smp.h"
 #include "../../../limine/limine.h"
+#include "../../include/slab.h"
+
+_Static_assert(
+    sizeof(struct cpu_local_data) <= KMALLOC_MAX_SIZE,
+    "cpu_local_data exceeds kmalloc maximum allocation size"
+);
 
 __attribute__((used, section(".limine_reqs")))
 volatile struct limine_smp_request smp_request = {
@@ -8,6 +14,7 @@ volatile struct limine_smp_request smp_request = {
 };
 
 extern void* pmm_alloc(void);
+extern void* kmalloc(unsigned long size);
 
 extern uint64_t hhdm_offset;
 extern uint64_t lapic_addr;
@@ -21,7 +28,59 @@ void lapic_write(uint32_t reg, uint32_t val) {
     volatile uint32_t* ptr = (volatile uint32_t*)(lapic_addr + hhdm_offset + reg);
     *ptr = val;
 }
-
+static void gdt_init_cpu(struct cpu_local_data* cld) {
+    // Zero out TSS
+    uint8_t* tss_ptr = (uint8_t*)&cld->tss;
+    for (int i = 0; i < sizeof(struct tss); i++) tss_ptr[i] = 0;
+    
+    // Set RSP0
+    cld->tss.rsp0 = cld->stack_top;
+    
+    // Default IOPB offset to end of TSS
+    cld->tss.iopb_offset = sizeof(struct tss);
+    
+    // GDT Entries
+    cld->gdt[0] = 0;
+    cld->gdt[1] = 0x00209A0000000000; // KCode
+    cld->gdt[2] = 0x0000920000000000; // KData
+    cld->gdt[3] = 0x0000F20000000000; // UData
+    cld->gdt[4] = 0x0020FA0000000000; // UCode
+    
+    uint64_t tss_base = (uint64_t)&cld->tss;
+    cld->gdt[5] = (103ULL) | ((tss_base & 0xFFFFFFULL) << 16) | (0x89ULL << 40) | (((tss_base >> 24) & 0xFFULL) << 56);
+    cld->gdt[6] = (tss_base >> 32);
+    
+    struct gdt_ptr ptr;
+    ptr.limit = sizeof(cld->gdt) - 1;
+    ptr.base = (uint64_t)&cld->gdt;
+    
+    uint64_t cld_addr = (uint64_t)cld;
+    uint32_t gs_lo = (uint32_t)cld_addr;
+    uint32_t gs_hi = (uint32_t)(cld_addr >> 32);
+    
+    __asm__ volatile ("lgdt %0" : : "m"(ptr));
+    __asm__ volatile (
+        "mov $0x10, %%ax\n"
+        "mov %%ax, %%ds\n"
+        "mov %%ax, %%es\n"
+        "mov %%ax, %%fs\n"
+        "mov %%ax, %%ss\n"
+        
+        "push $0x08\n"
+        "lea 1f(%%rip), %%rax\n"
+        "push %%rax\n"
+        "lretq\n"
+        "1:\n"
+        
+        "mov $0x28, %%ax\n"
+        "ltr %%ax\n"
+        : : : "rax", "memory"
+    );
+    
+    // Re-establish GS base after segment reload (loading GS clears shadow)
+    __asm__ volatile ("wrmsr" : : "c"(0xC0000101), "a"(gs_lo), "d"(gs_hi)); // GS.Base
+    __asm__ volatile ("wrmsr" : : "c"(0xC0000102), "a"(gs_lo), "d"(gs_hi)); // KernelGSBase
+}
 static uint32_t lapic_read(uint32_t reg) {
     volatile uint32_t* ptr = (volatile uint32_t*)(lapic_addr + hhdm_offset + reg);
     return *ptr;
@@ -111,18 +170,40 @@ void smp_init(void) {
             print_hex(cpu->lapic_id);
             release_print_lock();
             
-            // Setup CPU local data for BSP
-            uint64_t phys_cld = (uint64_t)pmm_alloc();
-            struct cpu_local_data* cld = (struct cpu_local_data*)(phys_cld + hhdm_offset);
+            // Setup CPU local data for BSP (struct exceeds 4K with graveyard_stack+GDT+TSS)
+            struct cpu_local_data* cld = (struct cpu_local_data*)kmalloc(sizeof(struct cpu_local_data));
+            if (!cld) {
+                acquire_print_lock();
+                print_smp("PANIC: Failed to allocate cpu_local_data for BSP\n");
+                release_print_lock();
+                while(1) __asm__ volatile ("cli; hlt");
+            }
             cld->cpu_id = cpu->processor_id;
             cld->lapic_id = cpu->lapic_id;
             cld->numa_node_id = 0; // Phase 34: UMA / Node 0 fallback
+            
+            // Allocate dedicated graveyard stack page
+            uint64_t phys_graveyard = (uint64_t)pmm_alloc();
+            if (!phys_graveyard) {
+                acquire_print_lock();
+                print_smp("PANIC: Failed to allocate graveyard stack for BSP\n");
+                release_print_lock();
+                while(1) __asm__ volatile ("cli; hlt");
+            }
+            cld->graveyard_stack_top = phys_graveyard + hhdm_offset + 4096;
+            
+            // BSP uses the Limine-provided boot stack. Capture it for TSS RSP0.
+            uint64_t bsp_rsp;
+            __asm__ volatile ("mov %%rsp, %0" : "=r"(bsp_rsp));
+            cld->stack_top = (bsp_rsp + 4095) & ~4095ULL; // Align up to page boundary
             
             uint64_t cld_addr = (uint64_t)cld;
             uint32_t lo = (uint32_t)cld_addr;
             uint32_t hi = (uint32_t)(cld_addr >> 32);
             __asm__ volatile ("wrmsr" : : "c"(0xC0000101), "a"(lo), "d"(hi)); // GS.Base
             __asm__ volatile ("wrmsr" : : "c"(0xC0000102), "a"(lo), "d"(hi)); // KernelGSBase
+
+            gdt_init_cpu(cld);
 
             extern void syscall_init_cpu(void);
             syscall_init_cpu();
@@ -137,15 +218,37 @@ void smp_init(void) {
         
         // Allocate 1 page for stack
         uint64_t phys_stack = (uint64_t)pmm_alloc();
+        if (!phys_stack) {
+            acquire_print_lock();
+            print_smp("PANIC: Failed to allocate stack for AP\n");
+            release_print_lock();
+            while(1) __asm__ volatile ("cli; hlt");
+        }
         uint64_t stack_top = phys_stack + hhdm_offset + 4096;
         
         // Allocate per-cpu data
-        uint64_t phys_cld = (uint64_t)pmm_alloc();
-        struct cpu_local_data* cld = (struct cpu_local_data*)(phys_cld + hhdm_offset);
+        struct cpu_local_data* cld = (struct cpu_local_data*)kmalloc(sizeof(struct cpu_local_data));
+        if (!cld) {
+            acquire_print_lock();
+            print_smp("PANIC: Failed to allocate cpu_local_data for AP\n");
+            release_print_lock();
+            while(1) __asm__ volatile ("cli; hlt");
+        }
+        
+        // Allocate dedicated graveyard stack page
+        uint64_t phys_graveyard = (uint64_t)pmm_alloc();
+        if (!phys_graveyard) {
+            acquire_print_lock();
+            print_smp("PANIC: Failed to allocate graveyard stack for AP\n");
+            release_print_lock();
+            while(1) __asm__ volatile ("cli; hlt");
+        }
+        
         cld->cpu_id = cpu->processor_id;
         cld->lapic_id = cpu->lapic_id;
         cld->stack_top = stack_top;
         cld->numa_node_id = 0; // Phase 34: UMA / Node 0 fallback
+        cld->graveyard_stack_top = phys_graveyard + hhdm_offset + 4096;
 
         cpu->extra_argument = (uint64_t)cld;
         
@@ -158,8 +261,7 @@ void smp_init(void) {
     print_smp("CAELUM SMP INIT SUCCESS\n");
     release_print_lock();
     
-    extern void tlb_test_bsp(void);
-    tlb_test_bsp();
+    kernel_print("CAELUM BOOT STAGE SUCCESS\n");
 }
 
 void ap_main(struct cpu_local_data* cld) {
@@ -169,6 +271,8 @@ void ap_main(struct cpu_local_data* cld) {
     print_smp("AP STARTED, LAPIC ID: ");
     print_hex(cld->lapic_id);
     release_print_lock();
+    
+    gdt_init_cpu(cld);
 
     extern void syscall_init_cpu(void);
     syscall_init_cpu();
@@ -176,11 +280,6 @@ void ap_main(struct cpu_local_data* cld) {
 
     // Enable interrupts on the AP so it can receive IPIs!
     __asm__ volatile ("sti");
-
-    if (cld->lapic_id == 1) {
-        extern void tlb_test_ap(void);
-        tlb_test_ap();
-    }
 
     while (1) {
         __asm__ volatile ("sti; hlt");

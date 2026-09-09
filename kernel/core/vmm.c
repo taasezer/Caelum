@@ -145,20 +145,39 @@ vm_space_t* vmm_create_space(void) {
 }
 
 void vmm_destroy_space(vm_space_t* space) {
+    if (!space) return;
+
+    // Step 1: Unmap all PTEs (prevent new TLB entries)
     vma_t* current = space->vma_list;
     while (current) {
-        vma_t* next = current->next;
         for (uint64_t v = current->vaddr; v < current->vaddr + current->size; v += 4096) {
             if (paging_unmap(space->pml4_phys, v) == 0) {
                 __atomic_fetch_sub(&space->rss_frames, 1, __ATOMIC_SEQ_CST);
             }
         }
+        current = current->next;
+    }
+
+    // Step 2: Global TLB shootdown.
+    // We MUST do this BEFORE freeing physical frames or page tables,
+    // to guarantee no remote CPU has a stale translation mapping to a reused frame.
+    tlb_shootdown(space, 0, 0);
+
+    // Step 3: Now it's safe to destroy VMOs (which may free frames to PMM)
+    current = space->vma_list;
+    while (current) {
+        vma_t* next = current->next;
         if (current->vmo) {
             vmo_destroy(current->vmo);
         }
         kmem_cache_free(vma_cache, current);
         current = next;
     }
+
+    // Step 4: Safely free the page tables themselves
+    paging_destroy_pml4(space->pml4_phys);
+
+    // Step 5: Free the space object
     kmem_cache_free(vm_space_cache, space);
 }
 

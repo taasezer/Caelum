@@ -27,6 +27,7 @@ void paging_init(void);
  * Returns the physical address of the new PML4.
  */
 uint64_t paging_create_pml4(void);
+void paging_destroy_pml4(uint64_t pml4_phys);
 
 /*
  * Map a 4KB virtual page to a physical frame in the given PML4.

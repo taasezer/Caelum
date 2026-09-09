@@ -36,6 +36,43 @@ uint64_t paging_create_pml4(void) {
     return (uint64_t)phys;
 }
 
+void paging_destroy_pml4(uint64_t pml4_phys) {
+    if (!pml4_phys) return;
+    uint64_t* pml4 = (uint64_t*)(pml4_phys + hhdm_offset);
+    
+    // Only free the user half (indices 0-255)
+    for (int i = 0; i < 256; i++) {
+        if (pml4[i] & PTE_PRESENT) {
+            uint64_t pdpt_phys = pml4[i] & PAGE_MASK;
+            uint64_t* pdpt = (uint64_t*)(pdpt_phys + hhdm_offset);
+            
+            for (int j = 0; j < 512; j++) {
+                if (pdpt[j] & PTE_PRESENT) {
+                    uint64_t pd_phys = pdpt[j] & PAGE_MASK;
+                    uint64_t* pd = (uint64_t*)(pd_phys + hhdm_offset);
+                    
+                    for (int k = 0; k < 512; k++) {
+                        if (pd[k] & PTE_PRESENT) {
+                            if (!(pd[k] & (1ULL << 7))) { // Not a huge page
+                                uint64_t pt_phys = pd[k] & PAGE_MASK;
+                                extern void pmm_free(void* phys_addr);
+                                pmm_free((void*)pt_phys);
+                            }
+                        }
+                    }
+                    extern void pmm_free(void* phys_addr);
+                    pmm_free((void*)pd_phys);
+                }
+            }
+            extern void pmm_free(void* phys_addr);
+            pmm_free((void*)pdpt_phys);
+        }
+    }
+    
+    extern void pmm_free(void* phys_addr);
+    pmm_free((void*)pml4_phys);
+}
+
 static uint64_t convert_flags(uint32_t vm_flags) {
     if (vm_flags == VM_PROT_NONE) return 0;
     uint64_t pte_flags = PTE_PRESENT;
