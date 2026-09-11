@@ -133,6 +133,8 @@ err_t sys_ipc_create(handle_t* out0, handle_t* out1) {
 }
 
 err_t sys_ipc_send(handle_t ep_handle, const void* buffer, uint32_t size, const handle_t* handles, uint32_t num_handles) {
+    extern void kernel_print(const char*);
+    kernel_print("[TEST] sys_ipc_send called!\n");
     if (size > MAX_IPC_MSG_SIZE || num_handles > MAX_IPC_HANDLES) return ERR_INVALID_ARGS;
     
     if (size > 0 && !validate_user_ptr(buffer, size)) return ERR_INVALID_ARGS;
@@ -234,6 +236,9 @@ err_t sys_ipc_send(handle_t ep_handle, const void* buffer, uint32_t size, const 
 }
 
 err_t sys_ipc_recv(handle_t ep_handle, void* buffer, uint32_t* size_out, handle_t* handles, uint32_t* num_handles_out) {
+    extern void kernel_print(const char*);
+    kernel_print("[TEST] sys_ipc_recv called!\n");
+    if (!size_out || !num_handles_out) return ERR_INVALID_ARGS;
     uint32_t user_buf_size = 0;
     uint32_t user_hnd_count = 0;
     if (!copy_from_user(&user_buf_size, size_out, sizeof(uint32_t))) return ERR_INVALID_ARGS;
@@ -314,8 +319,13 @@ err_t sys_ipc_recv(handle_t ep_handle, void* buffer, uint32_t* size_out, handle_
         for (uint32_t i = 0; i < msg->num_handles; i++) {
             // Note: Since this is IPC, we give full rights to the receiver for now.
             // In a real system, rights would be attached to the transferred object metadata in the message.
-            uint32_t rights = HANDLE_RIGHT_READ | HANDLE_RIGHT_WRITE | HANDLE_RIGHT_TRANSFER | HANDLE_RIGHT_DUPLICATE | HANDLE_RIGHT_CLOSE;
+            uint32_t rights = HANDLE_RIGHT_READ | HANDLE_RIGHT_WRITE | HANDLE_RIGHT_TRANSFER | HANDLE_RIGHT_DUPLICATE | HANDLE_RIGHT_CLOSE | HANDLE_RIGHT_MAP;
             handle_t new_h = handle_create(&p->handles, msg->handles[i], rights);
+            extern void print_hex(uint64_t val);
+            extern void kernel_print(const char* str);
+            kernel_print("[TEST] IPC recv installed handle: ");
+            print_hex(new_h);
+            kernel_print("\n");
             
             if (new_h == HANDLE_INVALID) {
                 // Rollback! We must close the handles we just installed.

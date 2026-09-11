@@ -1,0 +1,41 @@
+--- kernel/arch/x86_64/idt.S
++++ kernel/arch/x86_64/idt.S
+@@ -107,6 +107,20 @@
+     shr rcx, 16
+     mov [rdi + 8], ecx
+     mov dword ptr [rdi + 12], 0
++
++    # Int 32 (0x20) Dummy handler
++    lea rax, [rip + isr32]
++    lea rdi, [rip + idt_table]
++    add rdi, 32 * 16
++    mov rcx, rax
++    mov [rdi], cx
++    mov word ptr [rdi + 2], 0x08
++    mov word ptr [rdi + 4], 0x8e00
++    shr rcx, 16
++    mov [rdi + 6], cx
++    shr rcx, 16
++    mov [rdi + 8], ecx
++    mov dword ptr [rdi + 12], 0
+ 
+     ret
+ 
+@@ -321,3 +335,16 @@
+     swapgs
+ .tlb_iret:
+     iretq
++
++.global isr32
++.align 16
++isr32:
++    # Dummy handler for vector 32 (Timer/Spurious)
++    push rax
++    mov rax, 0xFEE000B0
++    mov dword ptr [rax], 0
++    pop rax
++    test qword ptr [rsp + 8], 3
++    jz .isr32_iret
++    swapgs
++.isr32_iret:
++    iretq

@@ -194,6 +194,25 @@ static bool check_overlap(vm_space_t* space, uint64_t vaddr, uint64_t size) {
     return false;
 }
 
+uint64_t vmm_find_free_region(vm_space_t* space, uint64_t size) {
+    uint64_t vaddr = 0x100000000; // Start dynamic maps at 4GB
+    while (vaddr + size <= VM_USER_SPACE_END) {
+        if (!check_overlap(space, vaddr, size)) return vaddr;
+        // Find the overlapping VMA to skip past it
+        vma_t* curr = space->vma_list;
+        uint64_t next_vaddr = vaddr + 4096;
+        while (curr) {
+            uint64_t curr_end = curr->vaddr + curr->size;
+            if (vaddr < curr_end && (vaddr + size) > curr->vaddr) {
+                next_vaddr = curr_end;
+            }
+            curr = curr->next;
+        }
+        vaddr = next_vaddr;
+    }
+    return 0;
+}
+
 int vmm_map(vm_space_t* space, uint64_t vaddr, uint64_t size, uint32_t prot, vmo_t* vmo, uint64_t vmo_offset) {
     if (!space || !vmo) return -1;
     if (size == 0 || size % 4096 != 0) return -2;
@@ -204,6 +223,7 @@ int vmm_map(vm_space_t* space, uint64_t vaddr, uint64_t size, uint32_t prot, vmo
     if (vmo_offset + size > vmo->size) return -6;
 
     spinlock_acquire(&space->lock);
+    
     if (check_overlap(space, vaddr, size)) {
         spinlock_release(&space->lock);
         return -7;
@@ -425,16 +445,24 @@ int vmm_protect(vm_space_t* space, uint64_t vaddr, uint64_t size, uint32_t prot)
 #include "../include/thread.h"
 #include "../include/process.h"
 
+extern void kernel_print(const char* str);
+extern void print_hex(uint64_t val);
+
 int page_fault_handler(uint64_t cr2, uint64_t error_code) {
     thread_t* current = thread_get_current();
-    vm_space_t* space = NULL;
-    
-    if (current && current->owner) {
-        space = current->owner->space;
+    if (!current || !current->owner) {
+        kernel_print("[PF] No current thread or owner!\n");
+        return -1;
     }
     
+    vm_space_t* space = current->owner->space;
     if (!space) {
         // If there is no active process space, it is an unrecoverable kernel fault
+        kernel_print("[PF] Kernel fault without space! cr2=");
+        print_hex(cr2);
+        kernel_print(" err=");
+        print_hex(error_code);
+        kernel_print("\n");
         return -1;
     }
     
@@ -442,6 +470,17 @@ int page_fault_handler(uint64_t cr2, uint64_t error_code) {
     bool is_write = (error_code & 2) != 0;
     bool is_user = (error_code & 4) != 0;
     bool is_instruction_fetch = (error_code & 16) != 0;
+    
+    // Add debug print for all faults for now
+    kernel_print("[PF] Fault at cr2=");
+    print_hex(cr2);
+    kernel_print(" err=");
+    print_hex(error_code);
+    kernel_print(" write=");
+    print_hex(is_write);
+    kernel_print(" user=");
+    print_hex(is_user);
+    kernel_print("\n");
     
     spinlock_acquire(&space->lock);
     vma_t* curr = space->vma_list;
@@ -451,20 +490,24 @@ int page_fault_handler(uint64_t cr2, uint64_t error_code) {
             // 1. Guard Page Check
             if (curr->prot == VM_PROT_NONE) {
                 spinlock_release(&space->lock);
+                kernel_print("[PF] Guard page!\n");
                 return -2;
             }
             
             // 2. Protection Checks
             if (is_write && !(curr->prot & VM_PROT_WRITE)) {
                 spinlock_release(&space->lock);
+                kernel_print("[PF] Write violation!\n");
                 return -3;
             }
             if (is_instruction_fetch && !(curr->prot & VM_PROT_EXECUTE)) {
                 spinlock_release(&space->lock);
+                kernel_print("[PF] Exec violation!\n");
                 return -4;
             }
             if (is_user && !(curr->prot & VM_PROT_USER)) {
                 spinlock_release(&space->lock);
+                kernel_print("[PF] User violation!\n");
                 return -7;
             }
             
@@ -473,6 +516,8 @@ int page_fault_handler(uint64_t cr2, uint64_t error_code) {
             
             if (curr->vmo->type == VMO_TYPE_ANON) {
                 // If it's a completely unallocated frame (and no parent) or COW resolution needed
+                
+                spinlock_acquire(&curr->vmo->lock);
                 
                 uint64_t parent_phys = 0;
                 vmo_t* p = curr->vmo->parent;
@@ -483,7 +528,12 @@ int page_fault_handler(uint64_t cr2, uint64_t error_code) {
                     if (is_write || !parent_phys) {
                         // Allocate new frame: Either writing to COW page, or demand paging a brand new frame
                         uint64_t new_frame = (uint64_t)pmm_alloc();
-                        if (!new_frame) { spinlock_release(&space->lock); return -1; }
+                        if (!new_frame) { 
+                            kernel_print("[PF] pmm_alloc failed!\n");
+                            spinlock_release(&curr->vmo->lock);
+                            spinlock_release(&space->lock); 
+                            return -1; 
+                        }
                         
                         void* dst = (void*)(new_frame + hhdm_offset);
                         if (parent_phys) {
@@ -494,6 +544,8 @@ int page_fault_handler(uint64_t cr2, uint64_t error_code) {
                         }
                         
                         curr->vmo->frames[frame_idx] = new_frame;
+                        spinlock_release(&curr->vmo->lock);
+                        
                         if (paging_unmap(space->pml4_phys, page_vaddr) == 0) {
                             __atomic_fetch_sub(&space->rss_frames, 1, __ATOMIC_SEQ_CST);
                         }
@@ -552,10 +604,12 @@ int page_fault_handler(uint64_t cr2, uint64_t error_code) {
             }
             
             spinlock_release(&space->lock);
+            kernel_print("[PF] Unknown VMO type!\n");
             return -5;
         }
         curr = curr->next;
     }
     spinlock_release(&space->lock);
+    kernel_print("[PF] Not found in VMA list!\n");
     return -6; // Invalid VMA / Unmapped Address
 }

@@ -45,6 +45,10 @@
 #define SYS_IPC_SEND      (SYSCALL_FAMILY_IPC | 0x02)
 #define SYS_IPC_RECV      (SYSCALL_FAMILY_IPC | 0x03)
 
+#define SYS_VMO_CREATE    (SYSCALL_FAMILY_MEMORY | 0x01)
+#define SYS_VMO_MAP       (SYSCALL_FAMILY_MEMORY | 0x02)
+#define SYS_VMM_UNMAP     (SYSCALL_FAMILY_MEMORY | 0x03)
+
 /* Feature Check Categories (for SYS_FEATURE_CHECK) */
 #define FEATURE_CATEGORY_SYSCALL_FAMILY 1 /* Arg1: Family Base ID. Returns 1 if supported. */
 

@@ -90,6 +90,9 @@ void lapic_init_core(void) {
     lapic_write(0xF0, lapic_read(0xF0) | 0x100 | 0xFF); // Enable LAPIC, spurious vector 255
     lapic_write(0x80, 0); // Clear TPR
     lapic_write(0xB0, 0); // Send EOI
+
+    lapic_write(0x320, 32 | 0x20000); // Vector 32, Periodic
+    lapic_write(0x380, 0xFFFFFFFF); // Initial count
 }
 
 void lapic_send_ipi(uint32_t target_lapic_id, uint8_t vector) {
@@ -273,6 +276,9 @@ void ap_main(struct cpu_local_data* cld) {
     release_print_lock();
     
     gdt_init_cpu(cld);
+
+    extern void load_idt(void);
+    load_idt();
 
     extern void syscall_init_cpu(void);
     syscall_init_cpu();

@@ -115,6 +115,34 @@ init_idt:
     mov [rdi + 8], ecx
     mov dword ptr [rdi + 12], 0
 
+    # Int 32 (0x20) Dummy handler
+    lea rax, [rip + isr32]
+    lea rdi, [rip + idt_table]
+    add rdi, 32 * 16
+    mov rcx, rax
+    mov [rdi], cx
+    mov word ptr [rdi + 2], 0x08
+    mov word ptr [rdi + 4], 0x8e00
+    shr rcx, 16
+    mov [rdi + 6], cx
+    shr rcx, 16
+    mov [rdi + 8], ecx
+    mov dword ptr [rdi + 12], 0
+
+    # Int 32 (0x20) Dummy handler
+    lea rax, [rip + isr32]
+    lea rdi, [rip + idt_table]
+    add rdi, 32 * 16
+    mov rcx, rax
+    mov [rdi], cx
+    mov word ptr [rdi + 2], 0x08
+    mov word ptr [rdi + 4], 0x8e00
+    shr rcx, 16
+    mov [rdi + 6], cx
+    shr rcx, 16
+    mov [rdi + 8], ecx
+    mov dword ptr [rdi + 12], 0
+
     # Load IDT on the BSP
     lidt [rip + idt_descriptor]
     ret
@@ -284,6 +312,8 @@ isr253:
     push rax
     push rcx
     push rdx
+    push rsi
+    push rdi
     push r8
     push r9
     push r10
@@ -304,6 +334,8 @@ isr253:
     pop r10
     pop r9
     pop r8
+    pop rdi
+    pop rsi
     pop rdx
     pop rcx
     pop rax
@@ -333,3 +365,17 @@ isr13:
     cli
     hlt
     jmp 1b
+
+.global isr32
+.align 16
+isr32:
+    # Dummy handler for vector 32 (Timer/Spurious)
+    push rax
+    mov rax, 0xFFFF8000FEE000B0
+    mov dword ptr [rax], 0
+    pop rax
+    iretq
+.global load_idt
+load_idt:
+    lidt [rip + idt_descriptor]
+    ret

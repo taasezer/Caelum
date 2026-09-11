@@ -60,31 +60,179 @@ void syscall_init_cpu(void) {
 #include "../../include/process.h"
 #include "../../include/ipc.h"
 
+#include "../../include/vmm.h"
+#include "../../include/handle.h"
+#include "../../include/uaccess.h"
+
 // Returns 1 if valid, 0 if invalid
 int validate_user_ptr(const void* ptr, uint64_t size) {
-    if (size == 0) return 1; // Zero-sized reads are trivially valid
+    if (size == 0) return 1;
     
     uint64_t start = (uint64_t)ptr;
-    uint64_t end = start + size - 1; // Highest byte accessed
+    uint64_t end = start + size - 1;
     
-    // Check for overflow
-    if (end < start) return 0;
+    if (end < start) {
+        kernel_print("[VALIDATE] Overflow: start=");
+        print_hex(start);
+        kernel_print("\n");
+        return 0;
+    }
     
-    // Kernel space starts at 0xFFFF800000000000
-    // The highest valid userspace canonical address is 0x00007FFFFFFFFFFF
-    if (end > 0x00007FFFFFFFFFFF) return 0;
+    if (end > 0x00007FFFFFFFFFFF) {
+        kernel_print("[VALIDATE] Out of bounds: start=");
+        print_hex(start);
+        kernel_print(" end=");
+        print_hex(end);
+        kernel_print("\n");
+        return 0;
+    }
     
     return 1;
 }
 
+// Memory System Calls
+
+static int64_t sys_vmo_create(uint64_t size, handle_t* out_handle) {
+    kernel_print("[TEST] sys_vmo_create called!\n");
+    if (size == 0) {
+        kernel_print("[TEST] vmo_create failed: size 0\n");
+        return ERR_INVALID_ARGS;
+    }
+    // Round size up to nearest page
+    size = (size + 4095) & ~4095ULL;
+    
+    thread_t* current = thread_get_current();
+    if (!current || !current->owner) {
+        kernel_print("[TEST] vmo_create failed: no owner\n");
+        return ERR_INTERNAL;
+    }
+    
+    vmo_t* vmo = vmo_create_anon(size);
+    if (!vmo) {
+        kernel_print("[TEST] vmo_create failed: vmo_create_anon returned NULL\n");
+        return ERR_NO_MEMORY;
+    }
+    
+    // Create handle with all rights
+    handle_t h = handle_create(&current->owner->handles, &vmo->kobj, HANDLE_RIGHT_READ | HANDLE_RIGHT_WRITE | HANDLE_RIGHT_MAP | HANDLE_RIGHT_DUPLICATE | HANDLE_RIGHT_TRANSFER | HANDLE_RIGHT_CLOSE);
+    
+    // We can release our local ref now that the handle table holds one
+    kobject_release(&vmo->kobj);
+    
+    if (h == HANDLE_INVALID) return ERR_NO_RESOURCES;
+    
+    if (!copy_to_user(out_handle, &h, sizeof(handle_t))) {
+        handle_close(&current->owner->handles, h);
+        return ERR_FAULT;
+    }
+    
+    return ERR_OK;
+}
+
+static int64_t sys_vmo_map(handle_t vmo_handle, uint64_t vaddr, uint64_t size, uint32_t prot, uint64_t offset, uint64_t* out_vaddr) {
+    kernel_print("[TEST] sys_vmo_map called!\n");
+    if (size == 0) {
+        kernel_print("[TEST] vmo_map failed: size 0\n");
+        return ERR_INVALID_ARGS;
+    }
+    // Round size up
+    size = (size + 4095) & ~4095ULL;
+    
+    extern void print_hex(uint64_t val);
+    kernel_print("[TEST] Mapping VMO handle: ");
+    print_hex(vmo_handle);
+    kernel_print("\n");
+    
+    thread_t* current = thread_get_current();
+    if (!current || !current->owner || !current->owner->space) {
+        kernel_print("[TEST] vmo_map failed: no space\n");
+        return ERR_INTERNAL;
+    }
+    
+    if (!validate_user_ptr(out_vaddr, sizeof(uint64_t))) {
+        kernel_print("[TEST] vmo_map failed: bad out_vaddr\n");
+        return ERR_INVALID_ARGS;
+    }
+    uint32_t required_rights = HANDLE_RIGHT_MAP;
+    if (prot & VM_PROT_READ) required_rights |= HANDLE_RIGHT_READ;
+    if (prot & VM_PROT_WRITE) required_rights |= HANDLE_RIGHT_WRITE;
+    
+    // Always add user permission for user mappings
+    prot |= VM_PROT_USER;
+    
+    struct kobject* obj = handle_lookup(&current->owner->handles, vmo_handle, required_rights);
+    if (!obj) {
+        kernel_print("[TEST] vmo_map failed: lookup failed\n");
+        return ERR_BAD_HANDLE;
+    }
+    
+    if (obj->type != KOBJECT_VM) {
+        kobject_release(obj);
+        kernel_print("[TEST] vmo_map failed: not VMO\n");
+        return ERR_BAD_HANDLE;
+    }
+    
+    vmo_t* vmo = (vmo_t*)obj;
+    vm_space_t* space = current->owner->space;
+    
+    uint64_t target_vaddr = vaddr;
+    if (target_vaddr == 0) {
+        spinlock_acquire(&space->lock);
+        target_vaddr = vmm_find_free_region(space, size);
+        spinlock_release(&space->lock);
+        if (target_vaddr == 0) {
+            kobject_release(obj);
+            return ERR_NO_MEMORY;
+        }
+    }
+    
+    kernel_print("[TEST] vmm_map args: vaddr=");
+    print_hex(target_vaddr);
+    kernel_print(" size=");
+    print_hex(size);
+    kernel_print(" prot=");
+    print_hex(prot);
+    kernel_print(" offset=");
+    print_hex(offset);
+    kernel_print(" vmo->size=");
+    print_hex(vmo->size);
+    kernel_print("\n");
+    
+    // Map it
+    int res = vmm_map(space, target_vaddr, size, prot, vmo, offset);
+    
+    kobject_release(obj);
+    
+    if (res == 0) {
+        if (!copy_to_user(out_vaddr, &target_vaddr, sizeof(uint64_t))) {
+            kernel_print("[TEST] vmo_map failed: copy_to_user fault\n");
+            vmm_unmap(space, target_vaddr, size);
+            return ERR_FAULT;
+        }
+        return ERR_OK;
+    }
+    
+    kernel_print("[TEST] vmo_map failed: vmm_map returned ");
+    print_hex(res);
+    kernel_print("\n");
+    return ERR_INVALID_ARGS; // Map failed for some reason
+}
+
+static int64_t sys_vmm_unmap(uint64_t vaddr, uint64_t size) {
+    thread_t* current = thread_get_current();
+    if (!current || !current->owner) return ERR_INTERNAL;
+    
+    if (size == 0) return ERR_INVALID_ARGS;
+    size = (size + 4095) & ~4095ULL;
+    
+    int res = vmm_unmap(current->owner->space, vaddr, size);
+    if (res != 0) return ERR_INVALID_ARGS;
+    return ERR_OK;
+}
+
 // Foundational System Calls
 static int64_t sys_yield(void) {
-    thread_t* current = thread_get_current();
-    if (!current) return ERR_INTERNAL;
-    
-    // For now, in a non-preemptive environment without a full scheduler loop,
-    // yielding might just return to user space or invoke a basic scheduler switch.
-    // We will just return ERR_OK to prove the syscall works.
+    // Basic stub for sys_yield until scheduler is implemented
     return ERR_OK;
 }
 
@@ -118,6 +266,7 @@ static int64_t sys_feature_check(uint64_t category, uint64_t feature) {
             case SYSCALL_FAMILY_THREAD:
             case SYSCALL_FAMILY_SYSINFO:
             case SYSCALL_FAMILY_IPC:
+            case SYSCALL_FAMILY_MEMORY:
                 return 1; // Supported
             default:
                 return 0; // Not supported
@@ -143,17 +292,36 @@ void syscall_handler(struct syscall_frame* frame) {
         case SYS_IPC_CREATE:
             result = sys_ipc_create((handle_t*)frame->rdi, (handle_t*)frame->rsi);
             break;
+        case SYS_VMO_CREATE:
+            result = sys_vmo_create(frame->rdi, (handle_t*)frame->rsi);
+            break;
+        case SYS_VMO_MAP:
+            kernel_print("[TEST] syscall frame r10="); print_hex(frame->r10); kernel_print(" r8="); print_hex(frame->r8); kernel_print("\n");
+            result = sys_vmo_map((handle_t)frame->rdi, frame->rsi, frame->rdx, (uint32_t)frame->r10, frame->r8, (uint64_t*)frame->r9);
+            break;
+        case SYS_VMM_UNMAP:
+            result = sys_vmm_unmap(frame->rdi, frame->rsi);
+            break;
         case SYS_IPC_SEND:
             result = sys_ipc_send((handle_t)frame->rdi, (const void*)frame->rsi, (uint32_t)frame->rdx, (const handle_t*)frame->r10, (uint32_t)frame->r8);
             break;
         case SYS_IPC_RECV:
+            kernel_print("[TEST] Thread calling SYS_IPC_RECV\n");
             result = sys_ipc_recv((handle_t)frame->rdi, (void*)frame->rsi, (uint32_t*)frame->rdx, (handle_t*)frame->r10, (uint32_t*)frame->r8);
+            kernel_print("[TEST] Thread returned from SYS_IPC_RECV\n");
             break;
         default:
             kernel_print("Unknown syscall: ");
             print_hex(syscall_num);
             result = ERR_NOT_SUPPORTED;
             break;
+    }
+    if (result < 0 && result != ERR_OK) {
+        kernel_print("[SYSCALL ERROR] Syscall ");
+        print_hex(syscall_num);
+        kernel_print(" failed with code ");
+        print_hex((uint64_t)result);
+        kernel_print("\n");
     }
     
     frame->rax = (uint64_t)result;

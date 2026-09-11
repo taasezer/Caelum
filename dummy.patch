@@ -1,0 +1,5 @@
+-- kernel/arch/x86_64/idt.S
+@@ -335,3 +349,16 @@
+     swapgs
+ .tlb_iret:
+     iretq

@@ -22,6 +22,9 @@ typedef int32_t err_t;
 #define ERR_INTERNAL        -10
 #define ERR_WOULD_BLOCK     -11
 #define ERR_PEER_CLOSED     -12
+#define ERR_BAD_HANDLE      -13
+#define ERR_FAULT           -14
+#define ERR_NO_RESOURCES    -15
 
 /* Rich Error Object */
 struct kerror {

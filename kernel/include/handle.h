@@ -10,6 +10,7 @@
 #define HANDLE_RIGHT_DUPLICATE  (1 << 3)
 #define HANDLE_RIGHT_TRANSFER   (1 << 4)
 #define HANDLE_RIGHT_CLOSE      (1 << 5)
+#define HANDLE_RIGHT_MAP        (1 << 6)
 
 #define HANDLE_RIGHT_ALL        0xFFFFFFFF
 

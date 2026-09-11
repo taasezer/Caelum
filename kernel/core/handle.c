@@ -131,11 +131,20 @@ struct kobject* handle_lookup(struct handle_table* table, handle_t handle, uint3
 
     if (!entry->valid || entry->generation != gen) {
         spinlock_release_irqrestore(&table->lock, flags);
+        extern void kernel_print(const char* str);
+        kernel_print("[TEST] handle_lookup failed: invalid or gen mismatch\n");
         return NULL;
     }
 
     if ((entry->rights & required_rights) != required_rights) {
         spinlock_release_irqrestore(&table->lock, flags);
+        extern void kernel_print(const char* str);
+        extern void print_hex(uint64_t val);
+        kernel_print("[TEST] handle_lookup failed: rights mismatch. Has: ");
+        print_hex(entry->rights);
+        kernel_print(" Needs: ");
+        print_hex(required_rights);
+        kernel_print("\n");
         return NULL;
     }
 

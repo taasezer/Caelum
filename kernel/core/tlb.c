@@ -39,6 +39,8 @@ void tlb_invalidate_range_local(uint64_t vaddr, size_t size) {
 
 // C handler called by the assembly stub for Vector 253
 void tlb_shootdown_handler(void) {
+    extern void kernel_print(const char* str);
+    kernel_print("[TLB] IPI Ack\n");
     uint64_t current_cr3;
     __asm__ volatile("mov %%cr3, %0" : "=r"(current_cr3));
     

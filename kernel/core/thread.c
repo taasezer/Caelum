@@ -203,7 +203,10 @@ void thread_switch(thread_t* prev, thread_t* next) {
         cr3 = next->owner->pml4_phys;
     }
     
+    extern void kernel_print(const char*);
+    kernel_print("[TEST] Switching to thread B\n");
     arch_context_switch(&prev->rsp, next->rsp, cr3);
+    kernel_print("[TEST] Switched back to thread A\n");
 }
 
 thread_t* thread_get_current(void) {

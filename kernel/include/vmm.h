@@ -129,6 +129,7 @@ void vmo_destroy(vmo_t* vmo); // Called automatically when refcount drops to 0
 vmo_t* vmo_clone(vmo_t* parent);
 
 // Map/Unmap/Protect/Remap API
+uint64_t vmm_find_free_region(vm_space_t* space, uint64_t size);
 int vmm_map(vm_space_t* space, uint64_t vaddr, uint64_t size, uint32_t prot, vmo_t* vmo, uint64_t vmo_offset);
 int vmm_unmap(vm_space_t* space, uint64_t vaddr, uint64_t size);
 int vmm_protect(vm_space_t* space, uint64_t vaddr, uint64_t size, uint32_t prot);

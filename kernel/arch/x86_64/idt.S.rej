@@ -1,0 +1,19 @@
+--- kernel/arch/x86_64/idt.S
++++ kernel/arch/x86_64/idt.S
+@@ -335,3 +349,16 @@
+     swapgs
+ .tlb_iret:
+     iretq
++
++.global isr32
++.align 16
++isr32:
++    # Dummy handler for vector 32 (Timer/Spurious)
++    push rax
++    mov rax, 0xFEE000B0
++    mov dword ptr [rax], 0
++    pop rax
++    test qword ptr [rsp + 8], 3
++    jz .isr32_iret
++    swapgs
++.isr32_iret:
