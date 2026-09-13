@@ -95,6 +95,10 @@ void lapic_init_core(void) {
     lapic_write(0x380, 0xFFFFFFFF); // Initial count
 }
 
+void lapic_send_eoi(void) {
+    lapic_write(0xB0, 0);
+}
+
 void lapic_send_ipi(uint32_t target_lapic_id, uint8_t vector) {
     // Write high ICR (Target LAPIC ID)
     lapic_write(0x310, target_lapic_id << 24);
@@ -102,14 +106,32 @@ void lapic_send_ipi(uint32_t target_lapic_id, uint8_t vector) {
     lapic_write(0x300, vector);
 }
 
+static uint64_t print_lock_flags = 0;
+
 static void acquire_print_lock(void) {
+    uint64_t flags;
+    __asm__ volatile(
+        "pushfq\n"
+        "popq %0\n"
+        "cli\n"
+        : "=r" (flags)
+        :: "memory"
+    );
     while (__atomic_test_and_set(&print_lock, __ATOMIC_ACQUIRE)) {
         __asm__ volatile ("pause");
     }
+    print_lock_flags = flags;
 }
 
 static void release_print_lock(void) {
+    uint64_t flags = print_lock_flags;
     __atomic_clear(&print_lock, __ATOMIC_RELEASE);
+    __asm__ volatile(
+        "pushq %0\n"
+        "popfq\n"
+        :: "r" (flags)
+        : "memory", "cc"
+    );
 }
 
 static inline void outb_smp(uint16_t port, uint8_t val) {

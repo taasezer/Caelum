@@ -9,8 +9,8 @@ syscall_entry:
     // We must use swapgs to access cpu_local_data and get the kernel stack.
     swapgs
 
-    // Save userspace RSP to scratch_rsp (offset 24 in cpu_local_data)
-    mov gs:[24], rsp
+    // Save userspace RSP to scratch_rsp (offset 32 in cpu_local_data)
+    mov gs:[32], rsp
 
     // Load current_thread pointer from offset 16
     mov rsp, gs:[16]
@@ -23,7 +23,7 @@ syscall_entry:
     // Save user SS (0x1B, User Data RPL=3)
     push 0x1b
     // Save user RSP
-    push qword ptr gs:[24]
+    push qword ptr gs:[32]
     // Save user RFLAGS (stored in r11 by syscall)
     push r11
     // Save user CS (0x23, User Code RPL=3)

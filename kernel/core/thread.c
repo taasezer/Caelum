@@ -1,5 +1,8 @@
 #include "../include/thread.h"
+#include "../include/process.h"
+#include "../include/vmm.h"
 #include "../include/sync/rwlock.h"
+#include "../include/sync/spinlock.h"
 #include "../arch/x86_64/smp.h"
 #include <stddef.h>
 
@@ -178,35 +181,68 @@ void thread_return_handler(void) {
     thread_reap_and_halt(current, graveyard_rsp);
 }
 
+// Phase 46 deferred enqueueing helper
+void thread_deferred_enqueue(void) {
+    uint32_t lo, hi;
+    __asm__ volatile ("rdmsr" : "=a"(lo), "=d"(hi) : "c"(0xC0000101));
+    uint64_t gs_base = ((uint64_t)hi << 32) | lo;
+    if (!gs_base) return;
+    
+    struct cpu_local_data* cld = (struct cpu_local_data*)gs_base;
+    thread_t* previous = cld->prev_thread;
+    if (previous) {
+        cld->prev_thread = NULL;
+        if (previous->state == THREAD_STATE_RUNNABLE) {
+            extern void scheduler_enqueue(thread_t* thread);
+            scheduler_enqueue(previous);
+        } else if (previous->state == THREAD_STATE_DEAD) {
+            kobject_release(&previous->kobj);
+        }
+    }
+}
+
 void thread_switch(thread_t* prev, thread_t* next) {
-    if (!prev || !next || prev == next) return;
+    if (!next || prev == next) return;
     
     // CPU local data update
     uint32_t lo, hi;
     __asm__ volatile ("rdmsr" : "=a"(lo), "=d"(hi) : "c"(0xC0000101));
     uint64_t gs_base = ((uint64_t)hi << 32) | lo;
-    thread_t** current_thread_ptr = (thread_t**)(gs_base + 16);
-    *current_thread_ptr = next;
+    struct cpu_local_data* cld = (struct cpu_local_data*)gs_base;
+    
+    cld->current_thread = next;
+    cld->prev_thread = prev; // Phase 46 deferred enqueueing
     
     // Phase 42: Update RSP0 for Ring-3 exception handling
-    struct cpu_local_data* cld = (struct cpu_local_data*)gs_base;
     cld->tss.rsp0 = next->kernel_stack_base + 8192;
     
     // FPU State Save/Restore
-    __asm__ volatile ("fxsave %0" : "=m"(prev->fpu_state));
+    if (prev) {
+        __asm__ volatile ("fxsave %0" : "=m"(prev->fpu_state));
+    }
     __asm__ volatile ("fxrstor %0" : : "m"(next->fpu_state));
     
     // We only need to switch address space if the threads belong to different processes
     uint64_t cr3 = 0;
-    if (prev->owner != next->owner && next->owner != NULL) {
-        // Read the physical address of the PML4 from the new process
-        cr3 = next->owner->pml4_phys;
+    if (next->owner && next->owner->space) {
+        if (!prev || !prev->owner || prev->owner->space != next->owner->space) {
+            cr3 = next->owner->space->pml4_phys;
+        }
     }
     
-    extern void kernel_print(const char*);
-    kernel_print("[TEST] Switching to thread B\n");
-    arch_context_switch(&prev->rsp, next->rsp, cr3);
-    kernel_print("[TEST] Switched back to thread A\n");
+    extern void arch_context_switch(uint64_t* old_rsp, uint64_t new_rsp, uint64_t cr3);
+    if (prev) {
+        arch_context_switch(&prev->rsp, next->rsp, cr3);
+    } else {
+        uint64_t dummy_rsp;
+        arch_context_switch(&dummy_rsp, next->rsp, cr3);
+    }
+    
+    // --- AFTER SWITCH ---
+    // We are now running on 'next' thread!
+    // Note: If 'next' is a newly created thread, arch_context_switch returns to thread_start_stub,
+    // which MUST also call thread_deferred_enqueue() to handle the previous thread!
+    thread_deferred_enqueue();
 }
 
 thread_t* thread_get_current(void) {

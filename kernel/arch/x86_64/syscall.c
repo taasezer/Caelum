@@ -237,24 +237,18 @@ static int64_t sys_yield(void) {
 }
 
 static int64_t sys_exit(int64_t status) {
+    (void)status;
     thread_t* current = thread_get_current();
     if (current) {
         // This marks thread as DEAD and cleans up owner process references
         thread_exit(current);
         
-        // Clear the CPU's current thread pointer so we don't hold a dangling reference
-        uint32_t lo, hi;
-        __asm__ volatile ("rdmsr" : "=a"(lo), "=d"(hi) : "c"(0xC0000101)); // MSR_GS_BASE
-        uint64_t gs_base = ((uint64_t)hi << 32) | lo;
-        thread_t** current_thread_ptr = (thread_t**)(gs_base + 16);
-        *current_thread_ptr = NULL;
+        // Wait, thread_exit already sets current->state = THREAD_STATE_DEAD!
         
-        // Switch to the graveyard stack to safely release the thread
-        struct cpu_local_data* cld = (struct cpu_local_data*)gs_base;
-        uint64_t graveyard_rsp = cld->graveyard_stack_top;
-        
-        extern void thread_reap_and_halt(thread_t* thread, uint64_t new_rsp);
-        thread_reap_and_halt(current, graveyard_rsp);
+        // Now just yield. The scheduler will pick the next thread,
+        // switch to it, and that thread will kobject_release this thread.
+        extern void scheduler_yield(void);
+        scheduler_yield();
     }
     return ERR_INTERNAL;
 }

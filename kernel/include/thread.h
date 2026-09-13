@@ -11,6 +11,7 @@
 #define THREAD_STATE_RUNNING 1
 #define THREAD_STATE_BLOCKED 2
 #define THREAD_STATE_DEAD    3
+#define THREAD_STATE_RUNNABLE 4
 
 typedef struct thread {
     struct kobject kobj; // Must be first member for casting
@@ -27,6 +28,9 @@ typedef struct thread {
     uint64_t rsp;               // Current stack pointer (saved during context switch)
     bool fpu_initialized;       // True if fpu_state contains a valid saved state
     uint8_t fpu_state[512] __attribute__((aligned(16))); // Basic fxsave region
+    
+    // Phase 46: Scheduler Run Queue
+    struct thread* next_runnable;
 } thread_t;
 
 void thread_subsystem_init(void);

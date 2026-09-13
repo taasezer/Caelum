@@ -33,6 +33,7 @@ struct cpu_local_data {
     
     // Phase 26: Context switching tracking
     struct thread* current_thread;
+    struct thread* prev_thread; // Phase 46: Deferred enqueue tracking
     
     // Phase 27: Syscall scratch space for user RSP
     uint64_t scratch_rsp;

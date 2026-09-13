@@ -49,6 +49,9 @@ arch_context_switch:
 // This stub is jumped to when a newly created thread is first switched to.
 // By convention, we set r12 = entry_point, r13 = arg during thread_create.
 thread_start_stub:
+    // Ensure we handle deferred enqueueing of the previous thread!
+    call thread_deferred_enqueue
+    
     // Move arg to rdi (1st argument for System V AMD64 ABI)
     mov %r13, %rdi
     

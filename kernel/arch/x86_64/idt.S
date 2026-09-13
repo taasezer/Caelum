@@ -246,9 +246,9 @@ isr14:
     cmp rax, 0
     je .pf_success
     
-    # If unhandled, check if there's a recovery hook in cpu_local_data (offset 4136)
+    # If unhandled, check if there's a recovery hook in cpu_local_data (offset 56)
     # Using gs segment register directly
-    mov r8, gs:[4136]
+    mov r8, gs:[56]
     cmp r8, 0
     je .pf_panic
     
@@ -367,13 +367,71 @@ isr13:
     jmp 1b
 
 .global isr32
+.extern timer_interrupt_handler
 .align 16
 isr32:
-    # Dummy handler for vector 32 (Timer/Spurious)
+    # CPU pushed: SS, RSP, RFLAGS, CS, RIP (No Error Code)
+    
+    # Check if we came from Ring 3 (CS at RSP+8)
+    test qword ptr [rsp + 8], 3
+    jz .timer_from_kernel
+    swapgs
+.timer_from_kernel:
+    
+    # Push all general purpose registers
     push rax
-    mov rax, 0xFFFF8000FEE000B0
-    mov dword ptr [rax], 0
+    push rcx
+    push rdx
+    push rbx
+    push rbp
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    push r11
+    push r12
+    push r13
+    push r14
+    push r15
+    
+    # Pass pointer to interrupt frame as first argument
+    mov rdi, rsp
+    
+    # Align stack to 16-bytes
+    mov rax, rsp
+    and rsp, -16
+    sub rsp, 8
+    push rax
+    
+    # Call C handler
+    call timer_interrupt_handler
+    
+    # Restore unaligned stack
+    pop rsp
+    
+    # Restore registers
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rdi
+    pop rsi
+    pop rbp
+    pop rbx
+    pop rdx
+    pop rcx
     pop rax
+    
+    # Check if returning to Ring 3
+    test qword ptr [rsp + 8], 3
+    jz .timer_iret
+    swapgs
+.timer_iret:
     iretq
 .global load_idt
 load_idt:
