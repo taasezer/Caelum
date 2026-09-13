@@ -55,6 +55,9 @@ thread_start_stub:
     // Move arg to rdi (1st argument for System V AMD64 ABI)
     mov %r13, %rdi
     
+    // Enable interrupts so the thread is preemptible
+    sti
+    
     // Call the thread entry point
     call *%r12
     

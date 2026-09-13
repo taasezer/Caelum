@@ -107,5 +107,6 @@ _start:
 
 
 .halt:
+    sti
     hlt
     jmp .halt

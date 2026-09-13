@@ -92,7 +92,7 @@ void lapic_init_core(void) {
     lapic_write(0xB0, 0); // Send EOI
 
     lapic_write(0x320, 32 | 0x20000); // Vector 32, Periodic
-    lapic_write(0x380, 0xFFFFFFFF); // Initial count
+    lapic_write(0x380, 200000); // Initial count
 }
 
 void lapic_send_eoi(void) {
@@ -285,8 +285,10 @@ void smp_init(void) {
     acquire_print_lock();
     print_smp("CAELUM SMP INIT SUCCESS\n");
     release_print_lock();
-    
     kernel_print("CAELUM BOOT STAGE SUCCESS\n");
+    for (;;) {
+        __asm__ volatile("hlt");
+    }
 }
 
 void ap_main(struct cpu_local_data* cld) {

@@ -55,8 +55,17 @@ thread_t* thread_create(struct process* owner, bool is_user, void (*entry_point)
             thread = &thread_table[i];
             thread_idx = i;
             
-            // Allocate TID (safe inside rwlock write lock)
             thread->tid = next_tid++;
+            
+            // Phase 47: Scheduling fields
+            thread->sched_class = SCHED_CLASS_NORMAL;
+            thread->weight = SCHED_WEIGHT_DEFAULT;
+            
+            // For now, new threads get 0, but they should get min_vruntime.
+            // We will do this via a scheduler function or just extern it.
+            extern uint64_t scheduler_get_min_vruntime(void);
+            thread->vruntime = scheduler_get_min_vruntime();
+            
             break;
         }
     }

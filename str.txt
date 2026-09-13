@@ -1,0 +1,624 @@
+   127c PQRSUVWAPAQARASATAUAVAW
+   1298 t$xH
+   12d1 A_A^A]A\A[AZAYAX_^][ZYXH
+   130e PQRVWAPAQARASH
+   132c \A[AZAYAX_^ZYXH
+   137e PQRSUVWAPAQARASATAUAVAWH
+   13a9 \A_A^A]A\A[AZAYAX_^][ZYXH
+   1493 ffff.
+   1664 fff.
+   177a }HHcE
+   1e22 fffff.
+   1f31 ffffff.
+   1f52 fffff.
+   2103 ffff.
+   2482 fffff.
+   26b1 ffffff.
+   27d1 ffffff.
+   2b43 ffff.
+   31a4 fff.
+   3294 fff.
+   34e2 @}%HcE
+   353e @}ZHcE
+   3558 u4HcE
+   379a @}jHcE
+   37b7 uAHcE
+   3b13 ffff.
+   4013 ffff.
+   4064 fff.
+   4124 fff.
+   44c3 ffff.
+   4831 ffffff.
+   4924 fff.
+   4a5b H=@B
+   4e06 }%HcE
+   4e33 ffff.
+   4f00 ujHcE
+   52de }jHcE
+   52fa uAHcE
+   5493 ffff.
+   5521 ffffff.
+   56a0 H;A t
+   579e }bHcE
+   57b7 t<HcE
+   57d3 u HcE
+   5914 fff.
+   5a53 ffff.
+   5a84 fff.
+   5b24 USATAUAVAWH
+   5b44 A_A^A]A\[]
+   5b8b d$8H
+   5b9f ASj#QPSQRVWUAPAQARASATAUAVAWH
+   5bc3 A_A^A]A\A[AZAYAX]_^ZY[XYH
+   5cd2 fffff.
+   60b4 fff.
+   6633 ffff.
+   67f4 fff.
+   6b73 ffff.
+   6e84 fff.
+   6ec1 ffffff.
+   6ef4 fff.
+   7133 }:HcE
+   7181 ffffff.
+   72ba PHcM
+   72d4 PHcM
+   7387 }%Hc
+   7436 }%Hc
+   748f }@HcE
+   74a4 @ H;E
+   74e3 ffff.
+   76d5 ;A(sx
+   78eb ;A s
+   7b04 fff.
+   7ba4 fff.
+   7cc5 ;A(r
+   7f11 I H9
+   7f54 fff.
+   80e4 fff.
+   8262 fffff.
+   8bf3 ffff.
+   8e32 fffff.
+   8fe7 =,k3
+   9044 H;A0s"H
+   90c1 H;A0s8H
+   92b9 =Zh3
+   9319 H;A0s"H
+   93b6 =]g3
+   94b4 =of3
+   9503 ffff.
+   95fb = e3
+   98ca =Qb3
+   9ba4 fff.
+   9d72 fffff.
+   ab94 fff.
+   adb1 ffffff.
+   af84 fff.
+   b9a4 fff.
+   bec4 fff.
+   c000 NO HHDM
+   c009 FOUND I/O APIC ID: 
+   c01d PANIC: Failed to allocate cpu_local_data for BSP
+   c04f ERR_NO_RIGHTS
+   c05d FILE: 
+   c064  offset=
+   c06d [TEST] Running Slab Reclaim Adversarial Test...
+   c09e vm_space_cache
+   c0ad PANIC: Failed to allocate stack for AP
+   c0d5 ERR_NOT_FOUND
+   c0e3 ERR_NOT_SUPPORTED
+   c0f5 [TEST] sys_vmo_create called!
+   c114 kmalloc_generic
+   c124 [TEST] vmo_map failed: bad out_vaddr
+   c14a KERNEL PANIC: Mismatched cache in kmem_cache_free!
+   c17e [PF] Guard page!
+   c190 I/O APIC ADDR: 
+   c1a0 0123456789ABCDEF
+   c1b1 PANIC: Failed to allocate cpu_local_data for AP
+   c1e2 ERR_NO_MEMORY
+   c1f0 KERNEL PANIC: Double free or unallocated pointer in kmem_cache_free!
+   c236 [PF] pmm_alloc failed!
+   c24e SRAT
+   c253 KERNEL PANIC: Invalid magic in kmem_cache_free!
+   c284 HPET BASE ADDR: 
+   c295 [OOM] Killing PID 
+   c2a8 STARTING PHASE 47 SCHEDULING TESTS (SINGLE CPU)...
+   c2dc [TEST] vmo_create failed: size 0
+   c2fe [TEST] vmo_create failed: no owner
+   c322 KERNEL PANIC: dma_free called on non-HHDM pointer!
+   c356 [TEST] sys_ipc_send called!
+   c373 LIMINE BASE REVISION NOT SUPPORTED
+   c397 HHDM OFFSET: 
+   c3a5 FOUND HPET
+   c3b1 SMP CPU COUNT: 
+   c3c1 [TEST] Driving PMM to exhaustion to trigger OOM killer...
+   c3fc [TEST] Thread calling SYS_IPC_RECV
+   c420 [TEST] vmo_map failed: copy_to_user fault
+   c44b [TEST] handle_lookup failed: invalid or gen mismatch
+   c481  frames
+   c48a [TEST] vmo_create failed: vmo_create_anon returned NULL
+   c4c3  size=
+   c4ca  Needs: 
+   c4d3 PMM: DOUBLE FREE DETECTED
+   c4ee KERNEL PANIC: Invalid dma_free size/ptr!
+   c518 TEST RESULTS:
+   c527 vmo_cache
+   c531 [PF] Unknown VMO type!
+   c549 RSD PTR 
+   c552 ERR_ALREADY_EXISTS
+   c565 ========================================
+   c58f [TEST] vmo_map failed: lookup failed
+   c5b5 KERNEL PANIC: Unaligned or invalid pointer in kmem_cache_free!
+   c5f5 [TLB] IPI Ack
+   c604 FOUND SRAT
+   c610 CAELUM SMP INIT SUCCESS
+   c629  with RSS 
+   c634 [TEST] Running OOM Victim Adversarial Test...
+   c663 [TEST] vmo_map failed: size 0
+   c682 ERR_TIMEOUT
+   c68e PMM: ATTEMPT TO FREE OUT OF BOUNDS ADDRESS
+   c6ba KERNEL PANIC: Slab free_count > 0 but no free bits found!
+   c6f5 [PF] Not found in VMA list!
+   c712 FOUND MCFG
+   c721 KERNEL PANIC: OUT OF MEMORY AND OOM KILLER FAILED!
+   c755 CAELUM ACPI INIT SUCCESS
+   c76f WAKING UP AP LAPIC ID: 
+   c787 [VALIDATE] Overflow: start=
+   c7a3 Unknown syscall: 
+   c7b5 vma_cache
+   c7bf CAELUM MEMORY INIT SUCCESS
+   c7db NO SMP RESPONSE
+   c7ec AP STARTED, LAPIC ID: 
+   c804 ========================================
+   c82e OUT OF USABLE MEMORY
+   c844 PCI SEGMENT BASE: 
+   c857 PANIC: Failed to allocate graveyard stack for AP
+   c889 ERR_OK
+   c890 ERR_INVALID_ARGS
+   c8a1 ERR_INTERNAL
+   c8ae UNKNOWN_ERROR
+   c8bc Thread A (W=1024): 0x
+   c8d2 test_reclaim_cache
+   c8e5 [TEST] handle_lookup failed: rights mismatch. Has: 
+   c919  end=
+   c91f  err=
+   c925  user=
+   c92c APIC
+   c931 [OOM] Out of memory! Invoking OOM killer...
+   c95e [TEST] sys_vmo_map called!
+   c97a [TEST] vmo_map failed: vmm_map returned 
+   c9a3 [PF] Kernel fault without space! cr2=
+   c9c9 [PF] Fault at cr2=
+   c9dc OUT OF MEMORY
+   c9ed [TEST] FAIL: OOM killer did not select Process B!
+   ca20 [TEST] OOM VICTIM RECLAIM TEST PASSED.
+   ca48 KERNEL PANIC: kfree on unknown memory!
+   ca70 RSDP POINTER NULL
+   ca83 KERNEL PANIC
+   ca91 [OOM] No killable userspace processes found! System will panic.
+   cad2 [TEST] SUCCESS: pmm_alloc() successfully acquired a reclaimed frame!
+   cb18  r8=
+   cb1d CAELUM NUMA INIT SUCCESS
+   cb37 [TEST] IPC recv installed handle: 
+   cb5a [VALIDATE] Out of bounds: start=
+   cb7b  failed with code 
+   cb8e [TEST] SLAB RECLAIM FAILURE: Slabs were not reclaimed!
+   cbc6 [PF] Write violation!
+   cbdd FOUND RSDT
+   cbe9 HPET
+   cbf1 [SYSCALL ERROR] Syscall 
+   cc0a CAELUM PMM INIT SUCCESS
+   cc23 [TEST] sys_ipc_recv called!
+   cc40 MESSAGE: 
+   cc4a [TEST] FAIL: Initial RSS accounting is incorrect.
+   cc7d [TEST] OOM killer successfully killed Process B!
+   ccaf [PF] Exec violation!
+   ccc5 NO MEMMAP RESPONSE
+   ccd9 MCFG
+   ccde CAELUM BOOT STAGE SUCCESS
+   ccf9 Thread B (W=2048): 0x
+   cd0f [TEST] Mapping VMO handle: 
+   cd2b  vmo->size=
+   cd37 PMM: FAILED TO ALLOCATE BITMAP
+   cd57 INVALID RSDP SIGNATURE
+   cd6f FOUND MADT (APIC)
+   cd82 ERR_BUSY
+   cd8b LINE: 
+   cd92 [TEST] FAIL: OOM killer killed Process A instead of B!
+   cdca [TEST] FAIL: pmm_alloc() failed despite killing a process.
+   ce06 PHASE 47 TESTS COMPLETED.
+   ce21 [TEST] syscall frame r10=
+   ce3b  prot=
+   ce42 KERNEL PANIC: dma_free called on unaligned pointer!
+   ce77  write=
+   ce7f NO RSDP RESPONSE
+   ce91 FOUND XSDT
+   ce9d PANIC: Failed to allocate graveyard stack for BSP
+   ced0 PMM: ATTEMPT TO FREE UNALIGNED ADDRESS
+   cef8 [TEST] SLAB RECLAIM SUCCESS: Empty slabs were released to PMM.
+   cf38 KERNEL PANIC: Pointer out of slab bounds in kmem_cache_free!
+   cf76 [PF] User violation!
+   cf8c FOUND CPU LAPIC ID: 
+   cfa1 BSP LAPIC ID: 
+   cfb0 Thread C (W=256):  0x
+   cfc6 [TEST] vmo_map failed: no space
+   cfe7 [TEST] vmm_map args: vaddr=
+   d003 CAELUM SLAB INIT SUCCESS
+   d01d ERR_OUT_OF_BOUNDS
+   d02f [TEST] Thread returned from SYS_IPC_RECV
+   d059 SYSTEM HALTED.
+   d069 [TEST] vmo_map failed: not VMO
+   d089 PMM: NO MEMMAP RESPONSE
+   d0a2 [TEST] Reclaimed frames: 
+   d0bc [PF] No current thread or owner!
+   d150 0000000000000000
+   e063 \-+V
+   e069 kSDI8{j
+   e130 C{~9k{
+   e13c Exc'
+   e169 sj;r
+   e189 Linker: Ubuntu LLD 21.1.8
+   e1a3 Ubuntu clang version 21.1.8 (6ubuntu1)
+  10349 .text
+  1034f .rodata
+  10357 .data
+  1035d .bss
+  10362 .comment
+  1036b .symtab
+  10373 .shstrtab
+  1037d .strtab
+  10386 limine_base_revision
+  1039b .halt
+  103a1 gdt_start
+  103ab gdt_end
+  103b3 gdt_descriptor
+  103c2 .reload_cs
+  103cd .hlt_loop
+  103d7 .pf_from_kernel
+  103e7 .pf_success
+  103f3 .pf_panic
+  103fd .pf_iret
+  10406 .tlb_from_kernel
+  10417 .tlb_iret
+  10421 .timer_from_kernel
+  10434 .timer_iret
+  10440 early_mem.c
+  1044c outb
+  10451 early_alloc_next
+  10462 early_alloc_limit
+  10474 current_memmap_idx
+  10487 hhdm_request
+  10494 kernel_address_request
+  104ab acpi.c
+  104b2 print_acpi
+  104bd print_hex
+  104c7 strncmp
+  104cf outb_acpi
+  104d9 smp.c
+  104df lapic_read
+  104ea print_smp
+  104f4 outb_smp
+  104fd acquire_print_lock
+  10510 release_print_lock
+  10523 print_lock
+  1052e print_lock_flags
+  1053f gdt_init_cpu
+  1054c .ap_halt
+  10555 object.c
+  1055e handle.c
+  10567 spinlock_init
+  10575 atomic_store_u32
+  10586 spinlock_acquire_irqsave
+  1059f spinlock_release_irqrestore
+  105bb make_handle
+  105c7 spinlock_irq_save
+  105d9 spinlock_acquire
+  105ea spinlock_release
+  105fb spinlock_irq_restore
+  10610 get_index
+  1061a get_generation
+  10629 atomic_fetch_add_u32
+  1063e atomic_load_u32
+  1064e cpu_relax
+  10658 error.c
+  10660 panic.c
+  10668 print_uint64_hex
+  10679 process.c
+  10683 process_table
+  10691 process_table_lock
+  106a4 rwlock_write_acquire_irqsave
+  106c1 next_pid
+  106ca rwlock_write_release_irqrestore
+  106ea process_destroy_callback
+  10703 spinlock_init
+  10711 spinlock_irq_save
+  10723 rwlock_write_acquire
+  10738 rwlock_write_release
+  1074d spinlock_irq_restore
+  10762 atomic_store_u32
+  10773 rwlock_read_acquire_irqsave
+  1078f rwlock_read_release_irqrestore
+  107ae rwlock_read_acquire
+  107c2 rwlock_read_release
+  107d6 spinlock_acquire_irqsave
+  107ef spinlock_release_irqrestore
+  1080b spinlock_acquire
+  1081c spinlock_release
+  1082d atomic_fetch_add_u32
+  10842 atomic_compare_exchange_u32
+  1085e cpu_relax
+  10868 atomic_fetch_sub_u32
+  1087d atomic_load_u32
+  1088d scheduler.c
+  10899 run_queue_lock
+  108a8 spinlock_acquire_irqsave
+  108c1 global_min_vruntime
+  108d5 spinlock_release_irqrestore
+  108f1 spinlock_irq_save
+  10903 spinlock_acquire
+  10914 spinlock_release
+  10925 spinlock_irq_restore
+  1093a normal_run_queue_head
+  10950 background_run_queue_head
+  1096a background_run_queue_tail
+  10984 atomic_fetch_add_u32
+  10999 atomic_load_u32
+  109a9 cpu_relax
+  109b3 test_sched.c
+  109c0 sched_monitor
+  109ce sched_test_a
+  109db sched_test_b
+  109e8 sched_test_c
+  109f5 thread.c
+  109fe thread_table
+  10a0b spinlock_acquire_irqsave
+  10a24 spinlock_release_irqrestore
+  10a40 thread_table_lock
+  10a52 rwlock_write_acquire_irqsave
+  10a6f next_tid
+  10a78 rwlock_write_release_irqrestore
+  10a98 thread_destroy_callback
+  10ab0 spinlock_init
+  10abe thread_stacks
+  10acc spinlock_irq_save
+  10ade spinlock_acquire
+  10aef spinlock_release
+  10b00 spinlock_irq_restore
+  10b15 rwlock_write_acquire
+  10b2a rwlock_write_release
+  10b3f atomic_store_u32
+  10b50 rwlock_read_acquire_irqsave
+  10b6c rwlock_read_release_irqrestore
+  10b8b rwlock_read_acquire
+  10b9f rwlock_read_release
+  10bb3 atomic_fetch_add_u32
+  10bc8 atomic_load_u32
+  10bd8 cpu_relax
+  10be2 atomic_compare_exchange_u32
+  10bfe atomic_fetch_sub_u32
+  10c13 syscall.c
+  10c1d rdmsr
+  10c23 wrmsr
+  10c29 sys_yield
+  10c33 sys_exit
+  10c3c sys_feature_check
+  10c4e sys_vmo_create
+  10c5d sys_vmo_map
+  10c69 sys_vmm_unmap
+  10c77 copy_to_user
+  10c84 spinlock_acquire
+  10c95 spinlock_release
+  10ca6 atomic_fetch_add_u32
+  10cbb atomic_load_u32
+  10ccb cpu_relax
+  10cd5 pmm.c
+  10cdb pmm_max_frames
+  10cea pmm_bitmap_size_bytes
+  10d00 pmm_bitmap
+  10d0b bitmap_clear
+  10d18 spinlock_irq_save
+  10d2a pmm_lock
+  10d33 spinlock_acquire
+  10d44 pmm_last_scanned
+  10d55 bitmap_test
+  10d61 bitmap_set
+  10d6c spinlock_release
+  10d7d spinlock_irq_restore
+  10d92 atomic_fetch_add_u32
+  10da7 atomic_load_u32
+  10db7 cpu_relax
+  10dc1 numa.c
+  10dc8 nodes
+  10dce active_nodes
+  10ddb slab.c
+  10de2 kmalloc_caches
+  10df1 kmalloc_sizes
+  10dff cache_init
+  10e0a copy_string
+  10e16 spinlock_init
+  10e24 spinlock_irq_save
+  10e36 spinlock_acquire
+  10e47 spinlock_release
+  10e58 spinlock_irq_restore
+  10e6d get_object_ptr
+  10e7c spinlock_try_acquire
+  10e91 spinlock_release_irqrestore
+  10ead atomic_fetch_add_u32
+  10ec2 atomic_load_u32
+  10ed2 cpu_relax
+  10edc atomic_store_u32
+  10eed dma.c
+  10ef3 paging.c
+  10efc kernel_pml4_phys
+  10f0d is_canonical_address
+  10f22 is_user_address
+  10f32 convert_flags
+  10f40 is_kernel_address
+  10f52 vmm.c
+  10f58 vmo_cache
+  10f62 vma_cache
+  10f6c vm_space_cache
+  10f7b vmo_destroy_internal
+  10f90 spinlock_init
+  10f9e atomic_store_u32
+  10faf check_overlap
+  10fbd is_canonical_address
+  10fd2 spinlock_acquire
+  10fe3 spinlock_release
+  10ff4 is_user_address
+  11004 is_kernel_address
+  11016 atomic_fetch_add_u32
+  1102b atomic_load_u32
+  1103b cpu_relax
+  11045 tlb.c
+  1104b tlb_target_pml4
+  1105b tlb_target_size
+  1106b tlb_target_vaddr
+  1107c tlb_ack_count
+  1108a tlb_lock
+  11093 spinlock_acquire
+  110a4 spinlock_irq_save
+  110b6 spinlock_irq_restore
+  110cb spinlock_release
+  110dc atomic_fetch_add_u32
+  110f1 atomic_load_u32
+  11101 cpu_relax
+  1110b ipc.c
+  11111 spinlock_init
+  1111f ipc_endpoint_destroy
+  11134 copy_to_user
+  11141 atomic_store_u32
+  11152 spinlock_acquire
+  11163 free_message
+  11170 spinlock_release
+  11181 copy_from_user
+  11190 atomic_fetch_add_u32
+  111a5 atomic_load_u32
+  111b5 cpu_relax
+  111bf _start
+  111c6 init_gdt
+  111cf init_cpu
+  111d8 init_idt
+  111e1 early_mem_init
+  111f0 numa_init
+  111fa pmm_init
+  11203 slab_init
+  1120d vmm_init
+  11216 process_subsystem_init
+  1122d thread_subsystem_init
+  11243 acpi_init
+  1124d smp_init
+  11256 idt_table
+  11260 idt_descriptor
+  1126f isr3
+  11274 isr14
+  1127a isr253
+  11281 isr13
+  11287 isr32
+  1128d page_fault_handler
+  112a0 tlb_shootdown_handler
+  112b6 timer_interrupt_handler
+  112ce load_idt
+  112d7 cpu_features_ecx
+  112e8 cpu_features_edx
+  112f9 print_serial
+  11306 early_alloc_pages
+  11318 memmap_request
+  11327 hhdm_offset
+  11333 early_alloc_page
+  11344 early_mem_get_alloc_next
+  1135d limine_base_revision
+  11372 os_cr3
+  11379 rsdp_request
+  11386 lapic_addr
+  11391 lapic_write
+  1139d lapic_init_core
+  113ad lapic_send_eoi
+  113bc lapic_send_ipi
+  113cb print_hex
+  113d5 kernel_print
+  113e2 paging_init
+  113ee smp_request
+  113fa active_cpu_count
+  1140b kmalloc
+  11413 pmm_alloc
+  1141d syscall_init_cpu
+  1142e ap_trampoline
+  1143c run_phase47_tests
+  1144e ap_main
+  11456 smp_get_current_node
+  1146b kobject_init
+  11478 kobject_retain
+  11487 kobject_try_retain
+  1149a kobject_release
+  114aa handle_table_init
+  114bc handle_create
+  114ca handle_duplicate
+  114db handle_lookup
+  114e9 handle_close
+  114f6 err_to_string
+  11504 kernel_panic
+  11511 process_create
+  11520 vmm_create_space
+  11531 process_lookup_by_pid
+  11547 process_exit
+  11554 vmm_destroy_space
+  11566 process_get_pid
+  11576 process_oom_kill_largest
+  1158f process_has_active_threads
+  115aa test_oom_victim
+  115ba vmo_create_anon
+  115ca vmm_map
+  115d2 scheduler_get_min_vruntime
+  115ed scheduler_enqueue
+  115ff scheduler_dequeue
+  11611 scheduler_yield
+  11621 thread_get_current
+  11634 thread_reap_and_halt
+  11649 thread_switch
+  11657 thread_create
+  11665 test_running
+  11672 thread_a_count
+  11681 thread_b_count
+  11690 thread_c_count
+  1169f thread_start_stub
+  116b1 thread_lookup_by_tid
+  116c6 thread_exit
+  116d2 thread_get_tid
+  116e1 thread_return_handler
+  116f7 thread_deferred_enqueue
+  1170f arch_context_switch
+  11723 syscall_entry
+  11731 syscall_handler
+  11741 validate_user_ptr
+  11753 sys_ipc_create
+  11762 sys_ipc_send
+  1176f sys_ipc_recv
+  1177c vmm_find_free_region
+  11791 vmm_unmap
+  1179b pmm_free_frames
+  117ab slab_reclaim
+  117b8 pmm_alloc_node
+  117c7 pmm_free
+  117d0 numa_get_node
+  117de test_slab_reclaim
+  117f0 kmem_cache_create
+  11802 kmem_cache_alloc
+  11813 kfree
+  11819 kmem_cache_free
+  11829 dma_alloc
+  11833 dma_free
+  1183c paging_create_pml4
+  1184f paging_destroy_pml4
+  11863 paging_map
+  1186e paging_unmap
+  1187b paging_get_phys
+  1188b vmo_clone
+  11895 vmo_create_physical
+  118a9 vmo_destroy
+  118b5 tlb_shootdown
+  118c3 vmm_remap
+  118cd vmm_protect
+  118d9 tlb_invalidate_local
+  118ee tlb_invalidate_all_local
+  11907 tlb_invalidate_range_local
+  11922 ipc_init

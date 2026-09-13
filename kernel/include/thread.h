@@ -13,6 +13,13 @@
 #define THREAD_STATE_DEAD    3
 #define THREAD_STATE_RUNNABLE 4
 
+#define SCHED_CLASS_NORMAL     0
+#define SCHED_CLASS_BACKGROUND 1
+
+#define SCHED_WEIGHT_DEFAULT 1024
+#define SCHED_WEIGHT_MIN     1
+#define SCHED_WEIGHT_MAX     65536
+
 typedef struct thread {
     struct kobject kobj; // Must be first member for casting
     uint64_t tid;
@@ -24,13 +31,16 @@ typedef struct thread {
     uint64_t tls_base;
     
     // Phase 26: Context switching
-    uint64_t kernel_stack_base; // Base of the allocated kernel stack
-    uint64_t rsp;               // Current stack pointer (saved during context switch)
-    bool fpu_initialized;       // True if fpu_state contains a valid saved state
-    uint8_t fpu_state[512] __attribute__((aligned(16))); // Basic fxsave region
+    uint64_t kernel_stack_base;
+    uint64_t rsp;
+    bool fpu_initialized;
+    uint8_t fpu_state[512] __attribute__((aligned(16)));
     
-    // Phase 46: Scheduler Run Queue
+    // Phase 47: Scheduling Classes
     struct thread* next_runnable;
+    int sched_class;
+    uint64_t weight;
+    uint64_t vruntime;
 } thread_t;
 
 void thread_subsystem_init(void);

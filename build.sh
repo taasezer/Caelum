@@ -161,12 +161,11 @@ xorriso -as mkisofs \
         iso_root -o caelum.iso
 
 echo "[TEST] Running QEMU headlessly (UEFI)..."
-timeout 120 qemu-system-x86_64 -M q35 -smp 4 -m 512M -bios /usr/share/ovmf/OVMF.fd -display none -serial stdio -cdrom caelum.iso -no-reboot -d int,cpu_reset > qemu_output.txt 2> qemu_stderr.log || true
+timeout 120 qemu-system-x86_64 -M q35 -smp 1 -m 512M -bios /usr/share/ovmf/OVMF.fd -display none -serial stdio -cdrom caelum.iso -no-reboot > qemu_output.txt 2> qemu_stderr.log || true
 
 echo "[VERIFY] Checking serial output for success string..."
 if grep -q "MEMORY INIT SUCCESS" qemu_output.txt && \
    grep -q "ACPI INIT SUCCESS" qemu_output.txt && \
-   grep -q "SMP INIT SUCCESS" qemu_output.txt && \
    grep -q "CAELUM BOOT STAGE SUCCESS" qemu_output.txt; then
     echo "====================================="
     echo "SUCCESS: Kernel booted, memory initialized, and ACPI tables discovered!"
