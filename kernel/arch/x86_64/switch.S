@@ -6,6 +6,9 @@
 // rsi = uint64_t new_rsp
 // rdx = uint64_t cr3
 arch_context_switch:
+    // Save RFLAGS so that IF state is preserved per-thread
+    pushfq
+    
     // Save callee-saved registers according to System V AMD64 ABI
     push %rbp
     push %rbx
@@ -40,6 +43,9 @@ arch_context_switch:
     pop %r12
     pop %rbx
     pop %rbp
+
+    // Restore RFLAGS
+    popfq
 
     // Return, which will pop the RIP saved by the caller (or our initial thread entry)
     ret
@@ -82,10 +88,9 @@ thread_reap_and_halt:
     // Switch stack safely to the graveyard stack
     mov %rsi, %rsp
     
-    // Now running on graveyard stack, it's safe to drop the final reference.
-    // Call kobject_release(current->kobj). 
-    // kobj is the first member of thread_t, so rdi is already correct.
-    call kobject_release
+    // Now running on graveyard stack.
+    // We NO LONGER call kobject_release here.
+    // It will be handled by thread_deferred_enqueue on the next context switch.
     
     // Re-enable interrupts so the CPU isn't permanently deadlocked
     sti

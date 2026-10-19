@@ -86,6 +86,18 @@ thread_t* thread_create(struct process* owner, bool is_user, void (*entry_point)
     thread->is_user_thread = is_user;
     thread->tls_base = 0;
     
+    // Phase 47: Initialize scheduling counters
+    thread->next_runnable = NULL;
+    thread->sched_class = SCHED_CLASS_NORMAL;
+    thread->weight = SCHED_WEIGHT_DEFAULT;
+    
+    extern uint64_t scheduler_get_min_vruntime(void);
+    thread->vruntime = scheduler_get_min_vruntime();
+    
+    thread->ticks = 0;
+    thread->yields = 0;
+    thread->context_switches = 0;
+    
     // Phase 26: Initialize pristine FPU context
     thread->kernel_stack_base = (uint64_t)&thread_stacks[thread_idx][0];
     
@@ -102,6 +114,7 @@ thread_t* thread_create(struct process* owner, bool is_user, void (*entry_point)
     uint64_t* stack = (uint64_t*)(thread->kernel_stack_base + 8192);
     
     *(--stack) = (uint64_t)thread_start_stub; // Return address (RIP)
+    *(--stack) = 0x200; // RFLAGS (IF=1)
     *(--stack) = 0; // RBP
     *(--stack) = 0; // RBX
     *(--stack) = (uint64_t)entry_point; // R12
@@ -221,6 +234,10 @@ void thread_switch(thread_t* prev, thread_t* next) {
     
     cld->current_thread = next;
     cld->prev_thread = prev; // Phase 46 deferred enqueueing
+    
+    if (next) {
+        next->context_switches++;
+    }
     
     // Phase 42: Update RSP0 for Ring-3 exception handling
     cld->tss.rsp0 = next->kernel_stack_base + 8192;

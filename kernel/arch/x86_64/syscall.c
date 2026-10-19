@@ -232,7 +232,7 @@ static int64_t sys_vmm_unmap(uint64_t vaddr, uint64_t size) {
 
 // Foundational System Calls
 static int64_t sys_yield(void) {
-    extern void scheduler_yield(bool is_timer_tick);
+    extern void scheduler_yield(bool);
     scheduler_yield(false);
     return ERR_OK;
 }
@@ -248,7 +248,7 @@ static int64_t sys_exit(int64_t status) {
         
         // Now just yield. The scheduler will pick the next thread,
         // switch to it, and that thread will kobject_release this thread.
-        extern void scheduler_yield(bool is_timer_tick);
+        extern void scheduler_yield(bool);
         scheduler_yield(false);
     }
     return ERR_INTERNAL;

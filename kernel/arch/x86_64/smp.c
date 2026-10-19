@@ -285,9 +285,15 @@ void smp_init(void) {
     acquire_print_lock();
     print_smp("CAELUM SMP INIT SUCCESS\n");
     release_print_lock();
-    kernel_print("CAELUM BOOT STAGE SUCCESS\n");
+    
+    extern void run_phase47_tests(void);
+    extern struct thread* thread_create(struct process*, bool, void (*)(void*), void*);
+    extern void scheduler_enqueue(struct thread*);
+    struct thread* test_th = thread_create(NULL, false, (void (*)(void*))run_phase47_tests, NULL);
+    scheduler_enqueue(test_th);
+    
     for (;;) {
-        __asm__ volatile("hlt");
+        __asm__ volatile("sti; hlt");
     }
 }
 

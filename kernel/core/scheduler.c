@@ -59,11 +59,6 @@ void scheduler_enqueue(thread_t* thread) {
             thread->next_runnable = curr->next_runnable;
             curr->next_runnable = thread;
         }
-        
-        // Update global min_vruntime (must not decrease)
-        if (normal_run_queue_head->vruntime > global_min_vruntime) {
-            global_min_vruntime = normal_run_queue_head->vruntime;
-        }
     } else { // SCHED_CLASS_BACKGROUND
         if (!background_run_queue_head) {
             background_run_queue_head = thread;
@@ -84,10 +79,6 @@ thread_t* scheduler_dequeue(void) {
     if (normal_run_queue_head) {
         next = normal_run_queue_head;
         normal_run_queue_head = next->next_runnable;
-        
-        if (normal_run_queue_head && normal_run_queue_head->vruntime > global_min_vruntime) {
-            global_min_vruntime = normal_run_queue_head->vruntime;
-        }
     } else if (background_run_queue_head) {
         next = background_run_queue_head;
         background_run_queue_head = next->next_runnable;
@@ -107,32 +98,89 @@ thread_t* scheduler_dequeue(void) {
 
 extern void thread_switch(thread_t* prev, thread_t* next);
 
-void scheduler_yield(bool is_timer_tick) {
+void scheduler_yield(bool is_tick) {
     uint64_t flags = spinlock_acquire_irqsave(&run_queue_lock);
     
     thread_t* current = thread_get_current();
+    thread_t* dead_list = NULL;
     
-    // Timer tick vruntime accounting
-    if (is_timer_tick && current && current->state == THREAD_STATE_RUNNING && current->sched_class == SCHED_CLASS_NORMAL) {
-        // vruntime grows inversely to weight. Base scale 1000000 for one tick.
-        uint64_t w = current->weight ? current->weight : 1;
-        uint64_t increment = (1000000ULL) / w;
-        current->vruntime += increment;
+    if (current && current->state == THREAD_STATE_RUNNING) {
+        if (is_tick) {
+            current->ticks++;
+            if (current->sched_class == SCHED_CLASS_NORMAL) {
+                uint64_t w = current->weight ? current->weight : 1;
+                uint64_t increment = (1000000ULL) / w;
+                current->vruntime += increment;
+            }
+        } else {
+            current->yields++;
+        }
     }
     
+    // Process dead threads from normal run queue
+    while (normal_run_queue_head && normal_run_queue_head->state == THREAD_STATE_DEAD) {
+        thread_t* dead = normal_run_queue_head;
+        normal_run_queue_head = dead->next_runnable;
+        dead->next_runnable = dead_list;
+        dead_list = dead;
+    }
+    
+    // Process dead threads from background run queue
+    while (background_run_queue_head && background_run_queue_head->state == THREAD_STATE_DEAD) {
+        thread_t* dead = background_run_queue_head;
+        background_run_queue_head = dead->next_runnable;
+        if (!background_run_queue_head) background_run_queue_tail = NULL;
+        dead->next_runnable = dead_list;
+        dead_list = dead;
+    }
+    
+    // Decide who runs next
     thread_t* next = NULL;
-    if (normal_run_queue_head) {
-        next = normal_run_queue_head;
-        normal_run_queue_head = next->next_runnable;
-        if (normal_run_queue_head && normal_run_queue_head->vruntime > global_min_vruntime) {
-            global_min_vruntime = normal_run_queue_head->vruntime;
+    bool preempt = false;
+    
+    // Update global_min_vruntime to track the minimum of current and the run queue
+    uint64_t vmin = (uint64_t)-1;
+    if (current && current->state == THREAD_STATE_RUNNING && current->sched_class == SCHED_CLASS_NORMAL) {
+        vmin = current->vruntime;
+    }
+    if (normal_run_queue_head && normal_run_queue_head->vruntime < vmin) {
+        vmin = normal_run_queue_head->vruntime;
+    }
+    if (vmin != (uint64_t)-1 && vmin > global_min_vruntime) {
+        global_min_vruntime = vmin;
+    }
+    
+    if (!current || current->state != THREAD_STATE_RUNNING) {
+        preempt = true; // Current must stop
+    } else if (!is_tick) {
+        preempt = true; // Voluntary yield always preempts
+    } else if (current->sched_class == SCHED_CLASS_BACKGROUND && normal_run_queue_head) {
+        preempt = true; // Normal thread preempts background
+    } else if (current->sched_class == SCHED_CLASS_NORMAL) {
+        if (normal_run_queue_head) {
+            if (current->vruntime > normal_run_queue_head->vruntime) {
+                preempt = true; // Another normal thread has lower vruntime
+            }
         }
-    } else if (background_run_queue_head) {
-        next = background_run_queue_head;
-        background_run_queue_head = next->next_runnable;
-        if (!background_run_queue_head) {
-            background_run_queue_tail = NULL;
+    } else if (current->sched_class == SCHED_CLASS_BACKGROUND) {
+        if (background_run_queue_head) {
+            preempt = true; // Round robin background threads
         }
+    }
+    
+    if (preempt) {
+        // Pick from queues
+        if (normal_run_queue_head) {
+            next = normal_run_queue_head;
+            normal_run_queue_head = next->next_runnable;
+        } else if (background_run_queue_head) {
+            next = background_run_queue_head;
+            background_run_queue_head = next->next_runnable;
+            if (!background_run_queue_head) background_run_queue_tail = NULL;
+        }
+    } else {
+        // Continue running current thread
+        next = current;
     }
     
     if (!next) {
@@ -144,9 +192,33 @@ void scheduler_yield(bool is_timer_tick) {
             
             extern void thread_reap_and_halt(thread_t* thread, uint64_t new_rsp);
             spinlock_release_irqrestore(&run_queue_lock, flags);
+            
+            // Clean up dead list before halting
+            while (dead_list) {
+                thread_t* d = dead_list;
+                dead_list = d->next_runnable;
+                kobject_release(&d->kobj);
+            }
+            
             thread_reap_and_halt(current, cld->graveyard_stack_top);
         }
         spinlock_release_irqrestore(&run_queue_lock, flags);
+        
+        while (dead_list) {
+            thread_t* d = dead_list;
+            dead_list = d->next_runnable;
+            kobject_release(&d->kobj);
+        }
+        return;
+    }
+    
+    if (next == current) {
+        spinlock_release_irqrestore(&run_queue_lock, flags);
+        while (dead_list) {
+            thread_t* d = dead_list;
+            dead_list = d->next_runnable;
+            kobject_release(&d->kobj);
+        }
         return;
     }
     
@@ -159,6 +231,13 @@ void scheduler_yield(bool is_timer_tick) {
     
     spinlock_release_irqrestore(&run_queue_lock, flags);
     
+    // Release dead threads OUTSIDE the run_queue_lock
+    while (dead_list) {
+        thread_t* d = dead_list;
+        dead_list = d->next_runnable;
+        kobject_release(&d->kobj);
+    }
+    
     thread_switch(current, next);
 }
 
@@ -169,4 +248,21 @@ void timer_interrupt_handler(void* interrupt_frame) {
     lapic_send_eoi();
     
     scheduler_yield(true);
+    
+    extern void thread_deferred_enqueue(void);
+    thread_deferred_enqueue();
+}
+
+void debug_dump_runqueue(void) {
+    extern void kernel_print(const char*);
+    extern void print_hex(uint64_t);
+    uint64_t flags = spinlock_acquire_irqsave(&run_queue_lock);
+    thread_t* curr = normal_run_queue_head;
+    kernel_print("RQ: ");
+    while (curr) {
+        kernel_print("["); print_hex(curr->tid); kernel_print(":"); print_hex(curr->vruntime); kernel_print("] -> ");
+        curr = curr->next_runnable;
+    }
+    kernel_print("NULL\n");
+    spinlock_release_irqrestore(&run_queue_lock, flags);
 }

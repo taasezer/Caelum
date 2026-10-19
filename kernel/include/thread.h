@@ -41,6 +41,9 @@ typedef struct thread {
     int sched_class;
     uint64_t weight;
     uint64_t vruntime;
+    uint64_t ticks;
+    uint64_t yields;
+    uint64_t context_switches;
 } thread_t;
 
 void thread_subsystem_init(void);
