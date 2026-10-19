@@ -88,15 +88,42 @@ thread_reap_and_halt:
     // Switch stack safely to the graveyard stack
     mov %rsi, %rsp
     
-    // Now running on graveyard stack.
-    // We NO LONGER call kobject_release here.
-    // It will be handled by thread_deferred_enqueue on the next context switch.
-    
     // Re-enable interrupts so the CPU isn't permanently deadlocked
     sti
     
 .L_graveyard_halt:
     hlt
     jmp .L_graveyard_halt
+
+.global thread_idle_and_enqueue
+.type thread_idle_and_enqueue, @function
+// void thread_idle_and_enqueue(uint64_t* old_rsp, uint64_t graveyard_rsp)
+// rdi = old_rsp pointer
+// rsi = graveyard_rsp
+thread_idle_and_enqueue:
+    pushfq
+    push %rbp
+    push %rbx
+    push %r12
+    push %r13
+    push %r14
+    push %r15
+
+    // Save current stack pointer to old_rsp
+    mov %rsp, (%rdi)
+
+    // Switch stack safely to graveyard stack
+    mov %rsi, %rsp
+
+    // Now on graveyard stack! Call deferred enqueue to enqueue the thread on its target CPU
+    call thread_deferred_enqueue
+
+    // Enable interrupts so this CPU can receive timer ticks and IPIs
+    sti
+
+.L_idle_halt:
+    hlt
+    jmp .L_idle_halt
+
 
 

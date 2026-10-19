@@ -129,10 +129,10 @@ init_idt:
     mov [rdi + 8], ecx
     mov dword ptr [rdi + 12], 0
 
-    # Int 32 (0x20) Dummy handler
-    lea rax, [rip + isr32]
+    # Int 34 (0x22) Reschedule IPI handler
+    lea rax, [rip + isr34]
     lea rdi, [rip + idt_table]
-    add rdi, 32 * 16
+    add rdi, 34 * 16
     mov rcx, rax
     mov [rdi], cx
     mov word ptr [rdi + 2], 0x08
@@ -142,6 +142,7 @@ init_idt:
     shr rcx, 16
     mov [rdi + 8], ecx
     mov dword ptr [rdi + 12], 0
+
 
     # Load IDT on the BSP
     lidt [rip + idt_descriptor]
@@ -433,6 +434,52 @@ isr32:
     swapgs
 .timer_iret:
     iretq
+
+.global isr34
+.extern resched_ipi_handler
+.align 16
+isr34:
+    # Reschedule IPI has no error code
+    test qword ptr [rsp + 8], 3
+    jz .resched_from_kernel
+    swapgs
+.resched_from_kernel:
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    push r11
+
+    # Stack alignment
+    mov rax, rsp
+    and rsp, -16
+    sub rsp, 8
+    push rax
+
+    call resched_ipi_handler
+
+    pop rsp
+
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rax
+
+    test qword ptr [rsp + 8], 3
+    jz .resched_iret
+    swapgs
+.resched_iret:
+    iretq
+
 .global load_idt
 load_idt:
     lidt [rip + idt_descriptor]

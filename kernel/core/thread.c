@@ -97,6 +97,12 @@ thread_t* thread_create(struct process* owner, bool is_user, void (*entry_point)
     thread->ticks = 0;
     thread->yields = 0;
     thread->context_switches = 0;
+    thread->exec_start = 0;
+    thread->runtime_total = 0;
+    
+    // Phase 48: Default affinity is all CPUs; unassigned initially
+    thread->cpu_affinity = ~0ULL;
+    thread->assigned_cpu = (uint32_t)-1;
     
     // Phase 26: Initialize pristine FPU context
     thread->kernel_stack_base = (uint64_t)&thread_stacks[thread_idx][0];
@@ -114,7 +120,7 @@ thread_t* thread_create(struct process* owner, bool is_user, void (*entry_point)
     uint64_t* stack = (uint64_t*)(thread->kernel_stack_base + 8192);
     
     *(--stack) = (uint64_t)thread_start_stub; // Return address (RIP)
-    *(--stack) = 0x200; // RFLAGS (IF=1)
+    *(--stack) = 0x0002; // RFLAGS (bit 1=1, IF=0: interrupts disabled until thread_start_stub calls sti)
     *(--stack) = 0; // RBP
     *(--stack) = 0; // RBX
     *(--stack) = (uint64_t)entry_point; // R12
@@ -175,28 +181,16 @@ uint64_t thread_get_tid(thread_t* thread) {
 
 // This is called by thread_start_stub if the entry function returns.
 void thread_return_handler(void) {
-    // Read MSR_GS_BASE to get cpu_local_data
-    uint32_t lo, hi;
-    __asm__ volatile ("rdmsr" : "=a"(lo), "=d"(hi) : "c"(0xC0000101));
-    uint64_t gs_base = ((uint64_t)hi << 32) | lo;
-    
-    // cpu_id is at offset 0
-    uint32_t cpu_id = *(uint32_t*)gs_base;
-    
-    // Cast to cpu_local_data and get current thread
-    // struct cpu_local_data has current_thread at offset 16.
-    thread_t** current_thread_ptr = (thread_t**)(gs_base + 16);
-    thread_t* current = *current_thread_ptr;
+    struct cpu_local_data* cld = get_cpu_local();
+    thread_t* current = cld->current_thread;
     
     // This transitions the thread to DEAD and releases the owner process,
     // but the thread object itself is still referenced.
     thread_exit(current);
     
     // Clear the CPU's current thread pointer so we don't hold a dangling reference
-    *current_thread_ptr = NULL;
+    cld->current_thread = NULL;
     
-    // Get cpu_local_data to access the embedded graveyard stack
-    struct cpu_local_data* cld = (struct cpu_local_data*)gs_base;
     uint64_t graveyard_rsp = cld->graveyard_stack_top;
     
     extern void thread_reap_and_halt(thread_t* thread, uint64_t new_rsp);
@@ -204,17 +198,16 @@ void thread_return_handler(void) {
 }
 
 // Phase 46 deferred enqueueing helper
+// Phase 48: Uses local enqueue to keep prev thread on same CPU
 void thread_deferred_enqueue(void) {
-    uint32_t lo, hi;
-    __asm__ volatile ("rdmsr" : "=a"(lo), "=d"(hi) : "c"(0xC0000101));
-    uint64_t gs_base = ((uint64_t)hi << 32) | lo;
-    if (!gs_base) return;
+    struct cpu_local_data* cld = get_cpu_local();
+    if (!cld) return;
     
-    struct cpu_local_data* cld = (struct cpu_local_data*)gs_base;
     thread_t* previous = cld->prev_thread;
     if (previous) {
         cld->prev_thread = NULL;
         if (previous->state == THREAD_STATE_RUNNABLE) {
+            // Re-enqueue on LOCAL CPU to preserve cache locality
             extern void scheduler_enqueue(thread_t* thread);
             scheduler_enqueue(previous);
         } else if (previous->state == THREAD_STATE_DEAD) {
@@ -227,10 +220,7 @@ void thread_switch(thread_t* prev, thread_t* next) {
     if (!next || prev == next) return;
     
     // CPU local data update
-    uint32_t lo, hi;
-    __asm__ volatile ("rdmsr" : "=a"(lo), "=d"(hi) : "c"(0xC0000101));
-    uint64_t gs_base = ((uint64_t)hi << 32) | lo;
-    struct cpu_local_data* cld = (struct cpu_local_data*)gs_base;
+    struct cpu_local_data* cld = get_cpu_local();
     
     cld->current_thread = next;
     cld->prev_thread = prev; // Phase 46 deferred enqueueing
@@ -272,12 +262,8 @@ void thread_switch(thread_t* prev, thread_t* next) {
 }
 
 thread_t* thread_get_current(void) {
-    uint32_t lo, hi;
-    __asm__ volatile ("rdmsr" : "=a"(lo), "=d"(hi) : "c"(0xC0000101)); // MSR_GS_BASE
-    uint64_t gs_base = ((uint64_t)hi << 32) | lo;
-    if (!gs_base) return NULL;
-    
-    struct cpu_local_data* cld = (struct cpu_local_data*)gs_base;
+    struct cpu_local_data* cld = get_cpu_local();
+    if (!cld) return NULL;
     return cld->current_thread;
 }
 
@@ -299,3 +285,40 @@ bool process_has_active_threads(struct process* proc) {
     rwlock_read_release_irqrestore(&thread_table_lock, flags);
     return active;
 }
+
+// Phase 48: CPU Affinity
+void thread_set_affinity(thread_t* thread, uint64_t affinity_mask) {
+    if (!thread || affinity_mask == 0) return;
+    
+    thread->cpu_affinity = affinity_mask;
+    
+    // If runnable on a disallowed CPU, migrate it immediately
+    if (thread->state == THREAD_STATE_RUNNABLE && thread->assigned_cpu < MAX_CPUS) {
+        if ((affinity_mask & (1ULL << thread->assigned_cpu)) == 0) {
+            for (uint32_t i = 0; i < online_cpu_count && i < MAX_CPUS; i++) {
+                if ((affinity_mask & (1ULL << i)) != 0 && all_cpu_data[i] && all_cpu_data[i]->scheduler_ready) {
+                    scheduler_migrate_thread(thread, i);
+                    break;
+                }
+            }
+        }
+    } else if (thread->state == THREAD_STATE_RUNNING && thread->assigned_cpu < MAX_CPUS) {
+        if ((affinity_mask & (1ULL << thread->assigned_cpu)) == 0) {
+            for (uint32_t i = 0; i < online_cpu_count && i < MAX_CPUS; i++) {
+                if ((affinity_mask & (1ULL << i)) != 0 && all_cpu_data[i] && all_cpu_data[i]->scheduler_ready) {
+                    scheduler_migrate_thread(thread, i);
+                    break;
+                }
+            }
+        }
+    }
+}
+
+uint64_t thread_get_affinity(const thread_t* thread) {
+    if (!thread) return 0;
+    return thread->cpu_affinity;
+}
+
+// Ensure syscall.S offset expectation is met
+_Static_assert(__builtin_offsetof(struct thread, kernel_stack_base) == 56, "thread->kernel_stack_base offset must be 56 for syscall.S");
+

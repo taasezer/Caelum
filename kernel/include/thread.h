@@ -44,6 +44,12 @@ typedef struct thread {
     uint64_t ticks;
     uint64_t yields;
     uint64_t context_switches;
+    uint64_t exec_start;
+    uint64_t runtime_total;
+
+    // Phase 48: SMP Scheduling & Affinity
+    uint64_t cpu_affinity;
+    uint32_t assigned_cpu;
 } thread_t;
 
 void thread_subsystem_init(void);
@@ -52,6 +58,11 @@ thread_t* thread_create(struct process* owner, bool is_user, void (*entry_point)
 thread_t* thread_lookup_by_tid(uint64_t tid);
 void thread_exit(thread_t* thread);
 uint64_t thread_get_tid(thread_t* thread);
+
+// Phase 48: CPU Affinity and Migration
+void thread_set_affinity(thread_t* thread, uint64_t affinity_mask);
+uint64_t thread_get_affinity(const thread_t* thread);
+bool scheduler_migrate_thread(thread_t* thread, uint32_t target_cpu);
 
 // Context switching (implemented in arch-specific assembly)
 void arch_context_switch(uint64_t* old_rsp, uint64_t new_rsp, uint64_t cr3);

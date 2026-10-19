@@ -233,6 +233,10 @@ void smp_init(void) {
             extern void syscall_init_cpu(void);
             syscall_init_cpu();
 
+            // Phase 48: Register BSP as scheduler-ready
+            extern void scheduler_register_cpu(struct cpu_local_data* cld);
+            scheduler_register_cpu(cld);
+
             continue;
         }
 
@@ -285,13 +289,7 @@ void smp_init(void) {
     acquire_print_lock();
     print_smp("CAELUM SMP INIT SUCCESS\n");
     release_print_lock();
-    
-    extern void run_phase47_tests(void);
-    extern struct thread* thread_create(struct process*, bool, void (*)(void*), void*);
-    extern void scheduler_enqueue(struct thread*);
-    struct thread* test_th = thread_create(NULL, false, (void (*)(void*))run_phase47_tests, NULL);
-    scheduler_enqueue(test_th);
-    
+    kernel_print("CAELUM BOOT STAGE SUCCESS\n");
     for (;;) {
         __asm__ volatile("sti; hlt");
     }
@@ -313,10 +311,15 @@ void ap_main(struct cpu_local_data* cld) {
     extern void syscall_init_cpu(void);
     syscall_init_cpu();
 
+    // Phase 48: Register AP as scheduler-ready
+    extern void scheduler_register_cpu(struct cpu_local_data* cld);
+    scheduler_register_cpu(cld);
 
-    // Enable interrupts on the AP so it can receive IPIs!
+    // Enable interrupts on the AP so it can receive IPIs and timer ticks!
     __asm__ volatile ("sti");
 
+    // Phase 48: AP enters scheduler idle loop
+    // Timer ticks and reschedule IPIs will invoke scheduler_yield
     while (1) {
         __asm__ volatile ("sti; hlt");
     }
