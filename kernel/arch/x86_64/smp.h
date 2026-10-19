@@ -106,6 +106,7 @@ static inline struct cpu_local_data* get_cpu_local(void) {
 }
 
 _Static_assert(__builtin_offsetof(struct cpu_local_data, cpu_id) == 0, "cpu_id must be offset 0");
+_Static_assert(__builtin_offsetof(struct cpu_local_data, lapic_id) == 4, "lapic_id must be offset 4");
 _Static_assert(__builtin_offsetof(struct cpu_local_data, stack_top) == 8, "stack_top must be offset 8");
 _Static_assert(__builtin_offsetof(struct cpu_local_data, current_thread) == 16, "current_thread must be offset 16");
 _Static_assert(__builtin_offsetof(struct cpu_local_data, prev_thread) == 24, "prev_thread must be offset 24");
@@ -113,5 +114,13 @@ _Static_assert(__builtin_offsetof(struct cpu_local_data, scratch_rsp) == 32, "sc
 _Static_assert(__builtin_offsetof(struct cpu_local_data, graveyard_stack_top) == 40, "graveyard_stack_top must be offset 40");
 _Static_assert(__builtin_offsetof(struct cpu_local_data, numa_node_id) == 48, "numa_node_id must be offset 48");
 _Static_assert(__builtin_offsetof(struct cpu_local_data, fault_recovery_rip) == 56, "fault_recovery_rip must be offset 56");
+_Static_assert(__builtin_offsetof(struct cpu_local_data, rq) == 64, "rq must be offset 64");
+_Static_assert(__builtin_offsetof(struct cpu_local_data, needs_resched) == 112, "needs_resched must be offset 112");
+_Static_assert(__builtin_offsetof(struct cpu_local_data, scheduler_ready) == 116, "scheduler_ready must be offset 116");
+_Static_assert(__builtin_offsetof(struct cpu_local_data, gdt) == 120, "gdt must be offset 120");
+_Static_assert(__builtin_offsetof(struct cpu_local_data, tss) == 176, "tss must be offset 176");
+_Static_assert(sizeof(struct cpu_local_data) == 280, "cpu_local_data size must be 280 bytes");
+_Static_assert(sizeof(struct cpu_local_data) <= 2048, "cpu_local_data must fit within KMALLOC_MAX_SIZE (2048)");
 
 #endif
+

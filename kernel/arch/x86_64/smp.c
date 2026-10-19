@@ -286,6 +286,10 @@ void smp_init(void) {
         cpu->goto_address = (void (*)(struct limine_smp_info *))ap_trampoline;
     }
 
+    while (__atomic_load_n(&online_cpu_count, __ATOMIC_ACQUIRE) < cpu_count) {
+        __asm__ volatile ("pause");
+    }
+
     acquire_print_lock();
     print_smp("CAELUM SMP INIT SUCCESS\n");
     release_print_lock();

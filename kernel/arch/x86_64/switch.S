@@ -88,6 +88,9 @@ thread_reap_and_halt:
     // Switch stack safely to the graveyard stack
     mov %rsi, %rsp
     
+    // Release the DEAD previous thread safely from the graveyard stack while IF=0
+    call thread_deferred_enqueue
+    
     // Re-enable interrupts so the CPU isn't permanently deadlocked
     sti
     

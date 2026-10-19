@@ -182,19 +182,15 @@ uint64_t thread_get_tid(thread_t* thread) {
 // This is called by thread_start_stub if the entry function returns.
 void thread_return_handler(void) {
     struct cpu_local_data* cld = get_cpu_local();
-    thread_t* current = cld->current_thread;
+    thread_t* current = cld ? cld->current_thread : NULL;
     
-    // This transitions the thread to DEAD and releases the owner process,
-    // but the thread object itself is still referenced.
+    // Transition thread to DEAD and release owner process reference
     thread_exit(current);
     
-    // Clear the CPU's current thread pointer so we don't hold a dangling reference
-    cld->current_thread = NULL;
-    
-    uint64_t graveyard_rsp = cld->graveyard_stack_top;
-    
-    extern void thread_reap_and_halt(thread_t* thread, uint64_t new_rsp);
-    thread_reap_and_halt(current, graveyard_rsp);
+    // Yield into scheduler so any queued runnable thread is scheduled,
+    // or if none exists, the CPU safely transitions to its graveyard stack and reaps current.
+    extern void scheduler_yield(bool is_tick);
+    scheduler_yield(false);
 }
 
 // Phase 46 deferred enqueueing helper
@@ -207,7 +203,7 @@ void thread_deferred_enqueue(void) {
     if (previous) {
         cld->prev_thread = NULL;
         if (previous->state == THREAD_STATE_RUNNABLE) {
-            // Re-enqueue on LOCAL CPU to preserve cache locality
+            // Re-enqueue on LOCAL CPU (or target CPU if migrating)
             extern void scheduler_enqueue(thread_t* thread);
             scheduler_enqueue(previous);
         } else if (previous->state == THREAD_STATE_DEAD) {
@@ -238,13 +234,10 @@ void thread_switch(thread_t* prev, thread_t* next) {
     }
     __asm__ volatile ("fxrstor %0" : : "m"(next->fpu_state));
     
-    // We only need to switch address space if the threads belong to different processes
-    uint64_t cr3 = 0;
-    if (next->owner && next->owner->space) {
-        if (!prev || !prev->owner || prev->owner->space != next->owner->space) {
-            cr3 = next->owner->space->pml4_phys;
-        }
-    }
+    // Always pass the incoming thread's authoritative CR3 (process vm_space or kernel os_cr3).
+    // arch_context_switch compares %rdx against hardware %cr3 and skips reloading if identical.
+    extern uint64_t os_cr3;
+    uint64_t cr3 = (next->owner && next->owner->space) ? next->owner->space->pml4_phys : os_cr3;
     
     extern void arch_context_switch(uint64_t* old_rsp, uint64_t new_rsp, uint64_t cr3);
     if (prev) {
@@ -286,28 +279,35 @@ bool process_has_active_threads(struct process* proc) {
     return active;
 }
 
-// Phase 48: CPU Affinity
+// Phase 48: CPU Affinity (kernel-internal SMP primitive; validated against online CPUs)
 void thread_set_affinity(thread_t* thread, uint64_t affinity_mask) {
     if (!thread || affinity_mask == 0) return;
     
-    thread->cpu_affinity = affinity_mask;
-    
-    // If runnable on a disallowed CPU, migrate it immediately
-    if (thread->state == THREAD_STATE_RUNNABLE && thread->assigned_cpu < MAX_CPUS) {
-        if ((affinity_mask & (1ULL << thread->assigned_cpu)) == 0) {
-            for (uint32_t i = 0; i < online_cpu_count && i < MAX_CPUS; i++) {
-                if ((affinity_mask & (1ULL << i)) != 0 && all_cpu_data[i] && all_cpu_data[i]->scheduler_ready) {
-                    scheduler_migrate_thread(thread, i);
-                    break;
-                }
-            }
+    uint64_t online_mask = 0;
+    uint32_t count = __atomic_load_n(&online_cpu_count, __ATOMIC_ACQUIRE);
+    for (uint32_t i = 0; i < count && i < MAX_CPUS; i++) {
+        if (all_cpu_data[i] && __atomic_load_n(&all_cpu_data[i]->scheduler_ready, __ATOMIC_ACQUIRE)) {
+            online_mask |= (1ULL << i);
         }
-    } else if (thread->state == THREAD_STATE_RUNNING && thread->assigned_cpu < MAX_CPUS) {
-        if ((affinity_mask & (1ULL << thread->assigned_cpu)) == 0) {
-            for (uint32_t i = 0; i < online_cpu_count && i < MAX_CPUS; i++) {
-                if ((affinity_mask & (1ULL << i)) != 0 && all_cpu_data[i] && all_cpu_data[i]->scheduler_ready) {
-                    scheduler_migrate_thread(thread, i);
-                    break;
+    }
+    
+    uint64_t valid_mask = affinity_mask & online_mask;
+    if (valid_mask == 0) return;
+    
+    __atomic_store_n(&thread->cpu_affinity, valid_mask, __ATOMIC_SEQ_CST);
+    
+    // If runnable or running on a disallowed CPU, migrate it immediately
+    uint32_t assigned = __atomic_load_n(&thread->assigned_cpu, __ATOMIC_ACQUIRE);
+    int state = __atomic_load_n(&thread->state, __ATOMIC_ACQUIRE);
+    if ((state == THREAD_STATE_RUNNABLE || state == THREAD_STATE_RUNNING) && assigned < MAX_CPUS) {
+        if ((valid_mask & (1ULL << assigned)) == 0) {
+            for (uint32_t i = 0; i < count && i < MAX_CPUS; i++) {
+                if ((valid_mask & (1ULL << i)) != 0 &&
+                    all_cpu_data[i] &&
+                    __atomic_load_n(&all_cpu_data[i]->scheduler_ready, __ATOMIC_ACQUIRE)) {
+                    if (scheduler_migrate_thread(thread, i)) {
+                        break;
+                    }
                 }
             }
         }
@@ -316,7 +316,7 @@ void thread_set_affinity(thread_t* thread, uint64_t affinity_mask) {
 
 uint64_t thread_get_affinity(const thread_t* thread) {
     if (!thread) return 0;
-    return thread->cpu_affinity;
+    return __atomic_load_n(&thread->cpu_affinity, __ATOMIC_ACQUIRE);
 }
 
 // Ensure syscall.S offset expectation is met
