@@ -205,7 +205,10 @@ void smp_init(void) {
             }
             cld->cpu_id = cpu->processor_id;
             cld->lapic_id = cpu->lapic_id;
-            cld->numa_node_id = 0; // Phase 34: UMA / Node 0 fallback
+            extern uint32_t numa_get_node_for_lapic(uint32_t lapic_id);
+            extern void numa_register_cpu(uint32_t cpu_id, uint32_t node_id);
+            cld->numa_node_id = numa_get_node_for_lapic(cpu->lapic_id);
+            numa_register_cpu(cld->cpu_id, cld->numa_node_id);
             
             // Allocate dedicated graveyard stack page
             uint64_t phys_graveyard = (uint64_t)pmm_alloc();
@@ -276,7 +279,10 @@ void smp_init(void) {
         cld->cpu_id = cpu->processor_id;
         cld->lapic_id = cpu->lapic_id;
         cld->stack_top = stack_top;
-        cld->numa_node_id = 0; // Phase 34: UMA / Node 0 fallback
+        extern uint32_t numa_get_node_for_lapic(uint32_t lapic_id);
+        extern void numa_register_cpu(uint32_t cpu_id, uint32_t node_id);
+        cld->numa_node_id = numa_get_node_for_lapic(cpu->lapic_id);
+        numa_register_cpu(cld->cpu_id, cld->numa_node_id);
         cld->graveyard_stack_top = phys_graveyard + hhdm_offset + 4096;
 
         cpu->extra_argument = (uint64_t)cld;

@@ -1,4 +1,5 @@
 #include "../include/thread.h"
+#include "../include/numa.h"
 #include "../include/sync/spinlock.h"
 #include "../arch/x86_64/smp.h"
 #include <stddef.h>
@@ -60,6 +61,7 @@ static void rq_enqueue_background(struct run_queue* rq, thread_t* thread) {
         rq->bg_tail->next_runnable = thread;
         rq->bg_tail = thread;
     }
+    rq->bg_count++;
 }
 
 static thread_t* rq_dequeue_normal(struct run_queue* rq) {
@@ -84,6 +86,7 @@ static thread_t* rq_dequeue_background(struct run_queue* rq) {
     rq->bg_head = t->next_runnable;
     if (!rq->bg_head) rq->bg_tail = NULL;
     t->next_runnable = NULL;
+    if (rq->bg_count > 0) rq->bg_count--;
     return t;
 }
 
@@ -212,47 +215,202 @@ uint64_t scheduler_get_min_vruntime(void) {
 }
 
 // ============================================================
-// CPU Placement: Find best CPU respecting CPU affinity
+// Phase 49: NUMA-Aware CPU Placement & Load Evaluation
 // ============================================================
+
+static uint32_t cpu_effective_load(const struct cpu_local_data* cld, const thread_t* exclude_thread) {
+    if (!cld) return 0;
+    uint32_t load = cld->rq.normal_count + cld->rq.bg_count;
+    thread_t* curr = cld->current_thread;
+    if (curr && curr != exclude_thread && curr->state != THREAD_STATE_DEAD) {
+        load += 1;
+    }
+    return load;
+}
+
+static bool node_has_idle_cpu(uint32_t node_id, uint64_t affinity, uint32_t count_cpus) {
+    for (uint32_t i = 0; i < count_cpus && i < MAX_CPUS; i++) {
+        if ((affinity & (1ULL << i)) == 0) continue;
+        struct cpu_local_data* cld = all_cpu_data[i];
+        if (!cld || !__atomic_load_n(&cld->scheduler_ready, __ATOMIC_ACQUIRE)) continue;
+        if (cld->numa_node_id != node_id) continue;
+        if (cpu_effective_load(cld, NULL) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void wake_nearest_idle_cpu(uint32_t src_node, uint64_t affinity, uint32_t exclude_cpu) {
+    uint32_t count_cpus = __atomic_load_n(&online_cpu_count, __ATOMIC_ACQUIRE);
+    uint32_t best_cpu = (uint32_t)-1;
+    uint8_t best_dist = 0xFF;
+
+    for (uint32_t i = 0; i < count_cpus && i < MAX_CPUS; i++) {
+        if (i == exclude_cpu) continue;
+        if ((affinity & (1ULL << i)) == 0) continue;
+        struct cpu_local_data* cld = all_cpu_data[i];
+        if (!cld || !__atomic_load_n(&cld->scheduler_ready, __ATOMIC_ACQUIRE)) continue;
+        if (cpu_effective_load(cld, NULL) != 0) continue;
+
+        uint8_t dist = numa_get_distance(src_node, cld->numa_node_id);
+        if (dist < best_dist) {
+            best_dist = dist;
+            best_cpu = i;
+        }
+    }
+
+    if (best_cpu != (uint32_t)-1) {
+        struct cpu_local_data* idle_cld = all_cpu_data[best_cpu];
+        if (idle_cld && __atomic_exchange_n(&idle_cld->needs_resched, 1, __ATOMIC_ACQ_REL) == 0) {
+            extern void lapic_send_ipi(uint32_t target_lapic_id, uint8_t vector);
+            lapic_send_ipi(idle_cld->lapic_id, RESCHED_IPI_VECTOR);
+        }
+    }
+}
 
 static uint32_t find_target_cpu(thread_t* thread) {
     struct cpu_local_data* local = get_cpu_local();
     uint32_t local_id = local ? local->cpu_id : 0;
+    uint32_t local_node = local ? local->numa_node_id : 0;
     uint64_t affinity = thread ? __atomic_load_n(&thread->cpu_affinity, __ATOMIC_ACQUIRE) : ~0ULL;
     if (affinity == 0) affinity = ~0ULL;
     uint32_t count_cpus = __atomic_load_n(&online_cpu_count, __ATOMIC_ACQUIRE);
-    
-    // If thread has an explicitly assigned CPU and that CPU is allowed by affinity:
+
+    uint32_t pref_node = thread ? __atomic_load_n(&thread->preferred_node, __ATOMIC_ACQUIRE) : local_node;
+    uint32_t num_nodes = numa_get_node_count();
+    if (pref_node >= MAX_NUMA_NODES || pref_node >= num_nodes) {
+        pref_node = local_node;
+    }
+
     uint32_t assigned = thread ? __atomic_load_n(&thread->assigned_cpu, __ATOMIC_ACQUIRE) : (uint32_t)-1;
+    bool assigned_valid = false;
+    uint32_t assigned_node = 0;
+    uint32_t assigned_load = 0;
+
     if (thread && assigned < count_cpus && assigned < MAX_CPUS && (affinity & (1ULL << assigned)) != 0) {
         struct cpu_local_data* assigned_cld = all_cpu_data[assigned];
         if (assigned_cld && __atomic_load_n(&assigned_cld->scheduler_ready, __ATOMIC_ACQUIRE)) {
+            assigned_valid = true;
+            assigned_node = assigned_cld->numa_node_id;
+            assigned_load = cpu_effective_load(assigned_cld, thread);
+
+            // If assigned != local_id, this thread was explicitly targeted to `assigned`
+            // (e.g. RUNNING-thread migration via scheduler_migrate_thread). Honor it.
+            if (local && assigned != local_id) {
+                return assigned;
+            }
+        }
+    }
+
+    uint32_t best_pref_cpu = (uint32_t)-1;
+    uint32_t best_pref_load = (uint32_t)-1;
+
+    uint32_t best_rem_idle_cpu = (uint32_t)-1;
+    uint8_t best_rem_idle_dist = 0xFF;
+
+    uint32_t best_rem_cpu = (uint32_t)-1;
+    uint32_t best_rem_load = (uint32_t)-1;
+    uint8_t best_rem_dist = 0xFF;
+
+    for (uint32_t i = 0; i < count_cpus && i < MAX_CPUS; i++) {
+        if ((affinity & (1ULL << i)) == 0) continue; // CPU affinity is a strict constraint
+        struct cpu_local_data* cld = all_cpu_data[i];
+        if (!cld || !__atomic_load_n(&cld->scheduler_ready, __ATOMIC_ACQUIRE)) continue;
+
+        uint32_t load = cpu_effective_load(cld, thread);
+        uint32_t cnode = cld->numa_node_id;
+
+        if (cnode == pref_node) {
+            if (load < best_pref_load ||
+                (load == best_pref_load && assigned_valid && i == assigned)) {
+                best_pref_load = load;
+                best_pref_cpu = i;
+            }
+        } else {
+            uint8_t dist = numa_get_distance(pref_node, cnode);
+            if (load == 0) {
+                if (dist < best_rem_idle_dist) {
+                    best_rem_idle_dist = dist;
+                    best_rem_idle_cpu = i;
+                }
+            }
+            if (dist < best_rem_dist || (dist == best_rem_dist && load < best_rem_load)) {
+                best_rem_dist = dist;
+                best_rem_load = load;
+                best_rem_cpu = i;
+            }
+        }
+    }
+
+    if (best_rem_idle_cpu != (uint32_t)-1) {
+        best_rem_cpu = best_rem_idle_cpu;
+        best_rem_load = 0;
+        best_rem_dist = best_rem_idle_dist;
+    }
+
+    // Hysteresis and node-saturation rules for an already-assigned thread on local_id:
+    if (assigned_valid) {
+        if (assigned_node == pref_node) {
+            // 1. No competing threads on assigned CPU -> stay on assigned CPU (cache/node warm)
+            if (assigned_load == 0) {
+                return assigned;
+            }
+            // 2. Same-node balancing: assigned CPU has competing work (assigned_load >= 1)
+            //    and a sibling CPU on preferred_node is idle (best_pref_load == 0).
+            if (best_pref_cpu != (uint32_t)-1 && best_pref_load == 0) {
+                return best_pref_cpu;
+            }
+            // 3. Cross-node spillover when preferred_node is completely saturated
+            //    (every CPU on preferred_node has >= 1 other thread, i.e., best_pref_load >= 1)
+            //    and a remote node has a completely idle CPU (best_rem_load == 0).
+            if (best_pref_load >= 1 && assigned_load >= 1 &&
+                best_rem_cpu != (uint32_t)-1 && best_rem_load == 0) {
+                return best_rem_cpu;
+            }
+            if (best_pref_cpu != (uint32_t)-1 && best_pref_load < assigned_load) {
+                return best_pref_cpu;
+            }
+            return assigned;
+        } else {
+            // Currently running on a remote node (assigned_node != pref_node):
+            // Return to preferred_node only when preferred_node has an idle CPU (best_pref_load == 0)
+            // to prevent cross-node ping-pong thrashing.
+            if (best_pref_cpu != (uint32_t)-1 && best_pref_load == 0) {
+                return best_pref_cpu;
+            }
+            if (assigned_load == 0) {
+                return assigned;
+            }
+            if (best_rem_cpu != (uint32_t)-1 && best_rem_load == 0) {
+                return best_rem_cpu;
+            }
             return assigned;
         }
     }
-    
-    uint32_t best_cpu = (uint32_t)-1;
-    uint32_t best_count = (uint32_t)-1;
-    
-    for (uint32_t i = 0; i < count_cpus && i < MAX_CPUS; i++) {
-        if ((affinity & (1ULL << i)) == 0) continue; // Respect affinity
-        struct cpu_local_data* cld = all_cpu_data[i];
-        if (!cld || !__atomic_load_n(&cld->scheduler_ready, __ATOMIC_ACQUIRE)) continue;
-        
-        uint32_t count = cld->rq.normal_count;
-        if (!cld->current_thread && count == 0) {
-            // Completely idle CPU matching affinity
-            return i;
+
+    // Initial placement (or placement after affinity invalidated previous CPU):
+    if (best_pref_cpu != (uint32_t)-1) {
+        // If preferred_node has an idle CPU, use it immediately.
+        if (best_pref_load == 0) {
+            return best_pref_cpu;
         }
-        
-        if (count < best_count) {
-            best_count = count;
-            best_cpu = i;
+        // If all CPUs on preferred_node are already busy (best_pref_load >= 1)
+        // and a remote node has an idle CPU (best_rem_load == 0), spill to nearest idle remote CPU.
+        if (best_rem_cpu != (uint32_t)-1 && best_rem_load == 0) {
+            return best_rem_cpu;
         }
+        // If remote node is strictly less loaded by >= 2 threads, spill to remote node.
+        if (best_rem_cpu != (uint32_t)-1 && best_rem_load + 1 < best_pref_load) {
+            return best_rem_cpu;
+        }
+        return best_pref_cpu;
     }
-    
-    if (best_cpu != (uint32_t)-1) return best_cpu;
-    
+
+    if (best_rem_cpu != (uint32_t)-1) {
+        return best_rem_cpu;
+    }
+
     // Fallback: local CPU if allowed, else first allowed CPU, else 0
     if ((affinity & (1ULL << local_id)) != 0) return local_id;
     for (uint32_t i = 0; i < count_cpus && i < MAX_CPUS; i++) {
@@ -262,6 +420,10 @@ static uint32_t find_target_cpu(thread_t* thread) {
         }
     }
     return 0;
+}
+
+uint32_t scheduler_select_target_cpu(thread_t* thread) {
+    return find_target_cpu(thread);
 }
 
 // ============================================================
@@ -286,6 +448,7 @@ void scheduler_enqueue(thread_t* thread) {
     
     // Re-verify target readiness and affinity under lock in case affinity changed concurrently
     uint64_t affinity = __atomic_load_n(&thread->cpu_affinity, __ATOMIC_ACQUIRE);
+    if (affinity == 0) affinity = ~0ULL;
     struct cpu_local_data* target_cld = all_cpu_data[target];
     if (!target_cld || !target_cld->scheduler_ready || (affinity & (1ULL << target)) == 0) {
         spinlock_release_irqrestore(&rq_locks[target], flags);
@@ -335,6 +498,8 @@ void scheduler_enqueue(thread_t* thread) {
     } else {
         rq_enqueue_background(rq, thread);
     }
+
+    uint32_t post_load = cpu_effective_load(target_cld, NULL);
     
     spinlock_release_irqrestore(&rq_locks[target], flags);
     
@@ -344,6 +509,13 @@ void scheduler_enqueue(thread_t* thread) {
             extern void lapic_send_ipi(uint32_t target_lapic_id, uint8_t vector);
             lapic_send_ipi(target_cld->lapic_id, RESCHED_IPI_VECTOR);
         }
+    }
+
+    // If target CPU now has queued waiting work alongside active work (post_load >= 2),
+    // wake the nearest affinity-eligible idle CPU (same node first, then nearest remote node)
+    // so it can steal excess work immediately.
+    if (target_cld && post_load >= 2) {
+        wake_nearest_idle_cpu(target_cld->numa_node_id, affinity, target_cld->cpu_id);
     }
 }
 
@@ -362,7 +534,9 @@ bool scheduler_migrate_thread(thread_t* thread, uint32_t target_cpu) {
     if (!dst_cld || !__atomic_load_n(&dst_cld->scheduler_ready, __ATOMIC_ACQUIRE)) return false;
     
     // Check affinity
-    if ((__atomic_load_n(&thread->cpu_affinity, __ATOMIC_ACQUIRE) & (1ULL << target_cpu)) == 0) {
+    uint64_t affinity = __atomic_load_n(&thread->cpu_affinity, __ATOMIC_ACQUIRE);
+    if (affinity == 0) affinity = ~0ULL;
+    if ((affinity & (1ULL << target_cpu)) == 0) {
         return false;
     }
     
@@ -450,6 +624,9 @@ bool scheduler_migrate_thread(thread_t* thread, uint32_t target_cpu) {
             prev = curr;
             curr = curr->next_runnable;
         }
+        if (found && src_cld->rq.bg_count > 0) {
+            src_cld->rq.bg_count--;
+        }
     }
     
     if (!found) {
@@ -472,6 +649,8 @@ bool scheduler_migrate_thread(thread_t* thread, uint32_t target_cpu) {
     } else {
         rq_enqueue_background(&dst_cld->rq, thread);
     }
+
+    uint32_t post_load = cpu_effective_load(dst_cld, NULL);
     
     spinlock_release(&rq_locks[second]);
     spinlock_release_irqrestore(&rq_locks[first], flags);
@@ -484,92 +663,192 @@ bool scheduler_migrate_thread(thread_t* thread, uint32_t target_cpu) {
             lapic_send_ipi(dst_cld->lapic_id, RESCHED_IPI_VECTOR);
         }
     }
+
+    if (post_load >= 2) {
+        wake_nearest_idle_cpu(dst_cld->numa_node_id, affinity, target_cpu);
+    }
     
     return true;
 }
 
 // ============================================================
-// Work Stealing: Pull a runnable thread from the busiest CPU
-// Called with interrupts disabled on local CPU.
-// Respects affinity and preserves lock ordering.
+// Phase 49: NUMA-Aware Work Stealing
+// Pulls a runnable thread from an overloaded donor CPU,
+// preferring same-node donors (distance 10) before remote-node
+// donors ordered by ACPI SLIT distance.
+// Respects CPU affinity and preserves ascending lock ordering.
 // ============================================================
 
 static thread_t* try_steal_work(uint32_t local_cpu) {
-    uint32_t busiest_cpu = (uint32_t)-1;
-    uint32_t busiest_count = 1; // Only steal if source has >= 2 runnable
+    if (local_cpu >= MAX_CPUS) return NULL;
+    struct cpu_local_data* dst = all_cpu_data[local_cpu];
+    if (!dst || !__atomic_load_n(&dst->scheduler_ready, __ATOMIC_ACQUIRE)) return NULL;
+
+    uint32_t local_node = dst->numa_node_id;
     uint32_t count_cpus = __atomic_load_n(&online_cpu_count, __ATOMIC_ACQUIRE);
-    
+
+    // --------------------------------------------------------
+    // Pass 1: Steal a runnable SCHED_CLASS_NORMAL thread
+    // --------------------------------------------------------
+    uint32_t busiest_cpu = (uint32_t)-1;
+    uint8_t busiest_dist = 0xFF;
+    uint32_t busiest_active = 1; // Donor must have >= 2 active normal/running threads and >= 1 queued normal thread
+
     for (uint32_t i = 0; i < count_cpus && i < MAX_CPUS; i++) {
         if (i == local_cpu) continue;
         struct cpu_local_data* remote = all_cpu_data[i];
         if (!remote || !__atomic_load_n(&remote->scheduler_ready, __ATOMIC_ACQUIRE)) continue;
-        
-        uint32_t count = remote->rq.normal_count;
-        if (count > busiest_count) {
-            busiest_count = count;
+
+        uint32_t q_normal = remote->rq.normal_count;
+        if (q_normal == 0) continue;
+
+        uint32_t active = q_normal + ((remote->current_thread && remote->current_thread->state == THREAD_STATE_RUNNING) ? 1 : 0);
+        if (active < 2) continue;
+
+        uint32_t remote_node = remote->numa_node_id;
+        // If stealing across NUMA nodes, do not steal from a donor node that still has an idle sibling CPU
+        if (remote_node != local_node && node_has_idle_cpu(remote_node, ~0ULL, count_cpus)) {
+            continue;
+        }
+
+        uint8_t dist = numa_get_distance(local_node, remote_node);
+        if (dist < busiest_dist || (dist == busiest_dist && active > busiest_active)) {
+            busiest_dist = dist;
+            busiest_active = active;
             busiest_cpu = i;
         }
     }
-    
-    if (busiest_cpu == (uint32_t)-1) return NULL;
-    
-    // Acquire locks in CPU index order to prevent AB-BA deadlock
-    uint32_t first = (local_cpu < busiest_cpu) ? local_cpu : busiest_cpu;
-    uint32_t second = (local_cpu < busiest_cpu) ? busiest_cpu : local_cpu;
-    
-    uint64_t flags1 = spinlock_acquire_irqsave(&rq_locks[first]);
-    spinlock_acquire(&rq_locks[second]);
-    
-    struct cpu_local_data* src = all_cpu_data[busiest_cpu];
-    struct cpu_local_data* dst = all_cpu_data[local_cpu];
-    
-    thread_t* stolen = NULL;
-    
-    if (src && dst && src->rq.normal_count >= 2) {
-        // Find a RUNNABLE candidate from tail toward head whose affinity permits local_cpu
-        thread_t* prev = NULL;
-        thread_t* curr = src->rq.normal_head;
-        thread_t* cand_prev = NULL;
-        thread_t* cand = NULL;
-        
-        while (curr) {
-            uint64_t aff = __atomic_load_n(&curr->cpu_affinity, __ATOMIC_ACQUIRE);
-            if (curr->state == THREAD_STATE_RUNNABLE && (aff & (1ULL << local_cpu)) != 0) {
-                cand_prev = prev;
-                cand = curr;
+
+    if (busiest_cpu != (uint32_t)-1) {
+        uint32_t first = (local_cpu < busiest_cpu) ? local_cpu : busiest_cpu;
+        uint32_t second = (local_cpu < busiest_cpu) ? busiest_cpu : local_cpu;
+
+        uint64_t flags1 = spinlock_acquire_irqsave(&rq_locks[first]);
+        spinlock_acquire(&rq_locks[second]);
+
+        struct cpu_local_data* src = all_cpu_data[busiest_cpu];
+        thread_t* stolen = NULL;
+
+        uint32_t src_active = src ? (src->rq.normal_count + ((src->current_thread && src->current_thread->state == THREAD_STATE_RUNNING) ? 1 : 0)) : 0;
+        if (src && dst && src->rq.normal_count >= 1 && src_active >= 2) {
+            // Find a RUNNABLE candidate from tail toward head whose affinity permits local_cpu
+            thread_t* prev = NULL;
+            thread_t* curr = src->rq.normal_head;
+            thread_t* cand_prev = NULL;
+            thread_t* cand = NULL;
+
+            while (curr) {
+                uint64_t aff = __atomic_load_n(&curr->cpu_affinity, __ATOMIC_ACQUIRE);
+                if (aff == 0) aff = ~0ULL;
+                if (curr->state == THREAD_STATE_RUNNABLE && (aff & (1ULL << local_cpu)) != 0) {
+                    // If stealing across nodes, do not steal a thread whose preferred_node still has an idle CPU
+                    uint32_t cpref = __atomic_load_n(&curr->preferred_node, __ATOMIC_ACQUIRE);
+                    if (local_node == cpref || !node_has_idle_cpu(cpref, aff, count_cpus)) {
+                        cand_prev = prev;
+                        cand = curr;
+                    }
+                }
+                prev = curr;
+                curr = curr->next_runnable;
             }
-            prev = curr;
-            curr = curr->next_runnable;
+
+            if (cand) {
+                if (cand_prev) cand_prev->next_runnable = cand->next_runnable;
+                else src->rq.normal_head = cand->next_runnable;
+
+                src->rq.normal_count--;
+                uint64_t w = cand->weight;
+                if (w < SCHED_WEIGHT_MIN) w = SCHED_WEIGHT_MIN;
+                if (w > SCHED_WEIGHT_MAX) w = SCHED_WEIGHT_MAX;
+                if (src->rq.normal_weight_sum >= w) src->rq.normal_weight_sum -= w;
+                else src->rq.normal_weight_sum = 0;
+
+                // Flush source clock and normalize vruntime from source epoch to destination epoch
+                rq_update_clock_locked(src, read_tsc(), false);
+                normalize_migrated_vruntime(src->rq.local_min_vruntime, dst, cand);
+
+                cand->next_runnable = NULL;
+                __atomic_store_n(&cand->assigned_cpu, local_cpu, __ATOMIC_RELEASE);
+                stolen = cand;
+
+                rq_enqueue_normal(&dst->rq, stolen);
+            }
         }
-        
-        if (cand) {
-            if (cand_prev) cand_prev->next_runnable = cand->next_runnable;
-            else src->rq.normal_head = cand->next_runnable;
-            
-            src->rq.normal_count--;
-            uint64_t w = cand->weight;
-            if (w < SCHED_WEIGHT_MIN) w = SCHED_WEIGHT_MIN;
-            if (w > SCHED_WEIGHT_MAX) w = SCHED_WEIGHT_MAX;
-            if (src->rq.normal_weight_sum >= w) src->rq.normal_weight_sum -= w;
-            else src->rq.normal_weight_sum = 0;
-            
-            // Flush source clock and normalize vruntime from source epoch to destination epoch
-            rq_update_clock_locked(src, read_tsc(), false);
-            normalize_migrated_vruntime(src->rq.local_min_vruntime, dst, cand);
-            
-            cand->next_runnable = NULL;
-            __atomic_store_n(&cand->assigned_cpu, local_cpu, __ATOMIC_RELEASE);
-            stolen = cand;
-            
-            // Insert into destination runqueue
-            rq_enqueue_normal(&dst->rq, stolen);
+
+        spinlock_release(&rq_locks[second]);
+        spinlock_release_irqrestore(&rq_locks[first], flags1);
+
+        if (stolen) return stolen;
+    }
+
+    // --------------------------------------------------------
+    // Pass 2: If local_cpu is completely idle, steal a starved
+    // SCHED_CLASS_BACKGROUND thread from a busy donor CPU.
+    // --------------------------------------------------------
+    if (!dst->current_thread && dst->rq.normal_count == 0 && dst->rq.bg_count == 0) {
+        uint32_t bg_donor = (uint32_t)-1;
+        uint8_t bg_dist = 0xFF;
+        uint32_t bg_load = 1;
+
+        for (uint32_t i = 0; i < count_cpus && i < MAX_CPUS; i++) {
+            if (i == local_cpu) continue;
+            struct cpu_local_data* remote = all_cpu_data[i];
+            if (!remote || !__atomic_load_n(&remote->scheduler_ready, __ATOMIC_ACQUIRE)) continue;
+            if (remote->rq.bg_count == 0) continue;
+
+            uint32_t rload = cpu_effective_load(remote, NULL);
+            if (rload < 2) continue;
+
+            uint8_t dist = numa_get_distance(local_node, remote->numa_node_id);
+            if (dist < bg_dist || (dist == bg_dist && rload > bg_load)) {
+                bg_dist = dist;
+                bg_load = rload;
+                bg_donor = i;
+            }
+        }
+
+        if (bg_donor != (uint32_t)-1) {
+            uint32_t first = (local_cpu < bg_donor) ? local_cpu : bg_donor;
+            uint32_t second = (local_cpu < bg_donor) ? bg_donor : local_cpu;
+
+            uint64_t flags1 = spinlock_acquire_irqsave(&rq_locks[first]);
+            spinlock_acquire(&rq_locks[second]);
+
+            struct cpu_local_data* src = all_cpu_data[bg_donor];
+            thread_t* stolen_bg = NULL;
+
+            if (src && dst && src->rq.bg_count >= 1 && cpu_effective_load(src, NULL) >= 2 &&
+                !dst->current_thread && dst->rq.normal_count == 0 && dst->rq.bg_count == 0) {
+                thread_t* prev = NULL;
+                thread_t* curr = src->rq.bg_head;
+                while (curr) {
+                    uint64_t aff = __atomic_load_n(&curr->cpu_affinity, __ATOMIC_ACQUIRE);
+                    if (aff == 0) aff = ~0ULL;
+                    if (curr->state == THREAD_STATE_RUNNABLE && (aff & (1ULL << local_cpu)) != 0) {
+                        if (prev) prev->next_runnable = curr->next_runnable;
+                        else src->rq.bg_head = curr->next_runnable;
+                        if (src->rq.bg_tail == curr) src->rq.bg_tail = prev;
+                        if (src->rq.bg_count > 0) src->rq.bg_count--;
+
+                        curr->next_runnable = NULL;
+                        __atomic_store_n(&curr->assigned_cpu, local_cpu, __ATOMIC_RELEASE);
+                        stolen_bg = curr;
+                        rq_enqueue_background(&dst->rq, stolen_bg);
+                        break;
+                    }
+                    prev = curr;
+                    curr = curr->next_runnable;
+                }
+            }
+
+            spinlock_release(&rq_locks[second]);
+            spinlock_release_irqrestore(&rq_locks[first], flags1);
+
+            if (stolen_bg) return stolen_bg;
         }
     }
-    
-    spinlock_release(&rq_locks[second]);
-    spinlock_release_irqrestore(&rq_locks[first], flags1);
-    
-    return stolen;
+
+    return NULL;
 }
 
 // ============================================================
@@ -634,6 +913,7 @@ void scheduler_yield(bool is_tick) {
         thread_t* dead = rq->bg_head;
         rq->bg_head = dead->next_runnable;
         if (!rq->bg_head) rq->bg_tail = NULL;
+        if (rq->bg_count > 0) rq->bg_count--;
         dead->next_runnable = dead_list;
         dead_list = dead;
     }
@@ -826,8 +1106,9 @@ void timer_interrupt_handler(void* interrupt_frame) {
     struct cpu_local_data* cld = get_cpu_local();
     if (!cld || !__atomic_load_n(&cld->scheduler_ready, __ATOMIC_ACQUIRE)) return;
     
-    // If local queue is empty and we have no current work, try to steal
-    if (!cld->current_thread && cld->rq.normal_count == 0) {
+    // If local normal queue is empty and CPU is idle (or only running BACKGROUND), try to steal
+    if (cld->rq.normal_count == 0 &&
+        (!cld->current_thread || cld->current_thread->sched_class == SCHED_CLASS_BACKGROUND)) {
         try_steal_work(cld->cpu_id);
     }
     
@@ -847,6 +1128,12 @@ void resched_ipi_handler(void) {
     
     struct cpu_local_data* cld = get_cpu_local();
     if (!cld || !__atomic_load_n(&cld->scheduler_ready, __ATOMIC_ACQUIRE)) return;
+
+    // If awakened to assist an overloaded CPU, attempt NUMA-aware work stealing before scheduling
+    if (cld->rq.normal_count == 0 &&
+        (!cld->current_thread || cld->current_thread->sched_class == SCHED_CLASS_BACKGROUND)) {
+        try_steal_work(cld->cpu_id);
+    }
     
     // Reschedule IPI triggers an immediate scheduling evaluation
     scheduler_yield(true);
@@ -856,7 +1143,7 @@ void resched_ipi_handler(void) {
 }
 
 // ============================================================
-// Phase 48: Register CPU as scheduler-ready
+// Phase 48/49: Register CPU as scheduler-ready
 // ============================================================
 
 void scheduler_register_cpu(struct cpu_local_data* cld) {
@@ -867,6 +1154,7 @@ void scheduler_register_cpu(struct cpu_local_data* cld) {
     // Initialize per-CPU runqueue
     cld->rq.normal_head = NULL;
     cld->rq.normal_count = 0;
+    cld->rq.bg_count = 0;
     cld->rq.normal_weight_sum = 0;
     cld->rq.bg_head = NULL;
     cld->rq.bg_tail = NULL;

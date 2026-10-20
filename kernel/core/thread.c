@@ -104,6 +104,15 @@ thread_t* thread_create(struct process* owner, bool is_user, void (*entry_point)
     thread->cpu_affinity = ~0ULL;
     thread->assigned_cpu = (uint32_t)-1;
     
+    // Phase 49: Initialize preferred NUMA node from current CPU node (with safe fallback to 0)
+    extern uint32_t smp_get_current_node(void);
+    extern uint32_t numa_get_node_count(void);
+    uint32_t cur_node = smp_get_current_node();
+    if (cur_node >= numa_get_node_count()) {
+        cur_node = 0;
+    }
+    thread->preferred_node = cur_node;
+    
     // Phase 26: Initialize pristine FPU context
     thread->kernel_stack_base = (uint64_t)&thread_stacks[thread_idx][0];
     
@@ -296,11 +305,15 @@ void thread_set_affinity(thread_t* thread, uint64_t affinity_mask) {
     
     __atomic_store_n(&thread->cpu_affinity, valid_mask, __ATOMIC_SEQ_CST);
     
-    // If runnable or running on a disallowed CPU, migrate it immediately
+    // If runnable or running on a disallowed CPU, migrate it immediately using NUMA-aware target selection
     uint32_t assigned = __atomic_load_n(&thread->assigned_cpu, __ATOMIC_ACQUIRE);
     int state = __atomic_load_n(&thread->state, __ATOMIC_ACQUIRE);
     if ((state == THREAD_STATE_RUNNABLE || state == THREAD_STATE_RUNNING) && assigned < MAX_CPUS) {
         if ((valid_mask & (1ULL << assigned)) == 0) {
+            uint32_t best = scheduler_select_target_cpu(thread);
+            if ((valid_mask & (1ULL << best)) != 0 && scheduler_migrate_thread(thread, best)) {
+                return;
+            }
             for (uint32_t i = 0; i < count && i < MAX_CPUS; i++) {
                 if ((valid_mask & (1ULL << i)) != 0 &&
                     all_cpu_data[i] &&
@@ -317,6 +330,28 @@ void thread_set_affinity(thread_t* thread, uint64_t affinity_mask) {
 uint64_t thread_get_affinity(const thread_t* thread) {
     if (!thread) return 0;
     return __atomic_load_n(&thread->cpu_affinity, __ATOMIC_ACQUIRE);
+}
+
+void thread_set_preferred_node(thread_t* thread, uint32_t node_id) {
+    if (!thread) return;
+    extern uint32_t numa_get_node_count(void);
+    uint32_t num_nodes = numa_get_node_count();
+    if (node_id >= num_nodes) return;
+    __atomic_store_n(&thread->preferred_node, node_id, __ATOMIC_SEQ_CST);
+}
+
+uint32_t thread_get_preferred_node(const thread_t* thread) {
+    if (!thread) return 0;
+    extern uint32_t numa_get_node_count(void);
+    uint32_t node_id = __atomic_load_n(&thread->preferred_node, __ATOMIC_ACQUIRE);
+    return (node_id < numa_get_node_count()) ? node_id : 0;
+}
+
+void thread_bind_memory_locality(thread_t* thread, uint64_t phys_addr) {
+    if (!thread) return;
+    extern uint32_t numa_node_for_phys_addr(uint64_t phys_addr);
+    uint32_t node_id = numa_node_for_phys_addr(phys_addr);
+    thread_set_preferred_node(thread, node_id);
 }
 
 // Ensure syscall.S offset expectation is met

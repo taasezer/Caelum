@@ -50,6 +50,9 @@ typedef struct thread {
     // Phase 48: SMP Scheduling & Affinity
     uint64_t cpu_affinity;
     uint32_t assigned_cpu;
+
+    // Phase 49: NUMA Scheduling
+    uint32_t preferred_node;
 } thread_t;
 
 void thread_subsystem_init(void);
@@ -63,6 +66,12 @@ uint64_t thread_get_tid(thread_t* thread);
 void thread_set_affinity(thread_t* thread, uint64_t affinity_mask);
 uint64_t thread_get_affinity(const thread_t* thread);
 bool scheduler_migrate_thread(thread_t* thread, uint32_t target_cpu);
+
+// Phase 49: NUMA Locality
+void thread_set_preferred_node(thread_t* thread, uint32_t node_id);
+uint32_t thread_get_preferred_node(const thread_t* thread);
+void thread_bind_memory_locality(thread_t* thread, uint64_t phys_addr);
+uint32_t scheduler_select_target_cpu(thread_t* thread);
 
 // Context switching (implemented in arch-specific assembly)
 void arch_context_switch(uint64_t* old_rsp, uint64_t new_rsp, uint64_t cr3);

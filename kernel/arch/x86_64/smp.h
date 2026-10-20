@@ -32,11 +32,12 @@ struct gdt_ptr {
     uint64_t base;
 } __attribute__((packed));
 
-// Phase 48: Per-CPU runqueue
+// Phase 48/49: Per-CPU runqueue
 struct run_queue {
     // NORMAL class: sorted linked list by vruntime (lowest first)
     struct thread* normal_head;
     uint32_t normal_count;
+    uint32_t bg_count;
     uint64_t normal_weight_sum;
     
     // BACKGROUND class: FIFO
