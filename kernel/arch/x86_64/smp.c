@@ -81,7 +81,7 @@ static void gdt_init_cpu(struct cpu_local_data* cld) {
     __asm__ volatile ("wrmsr" : : "c"(0xC0000101), "a"(gs_lo), "d"(gs_hi)); // GS.Base
     __asm__ volatile ("wrmsr" : : "c"(0xC0000102), "a"(gs_lo), "d"(gs_hi)); // KernelGSBase
 }
-static uint32_t lapic_read(uint32_t reg) {
+uint32_t lapic_read(uint32_t reg) {
     volatile uint32_t* ptr = (volatile uint32_t*)(lapic_addr + hhdm_offset + reg);
     return *ptr;
 }

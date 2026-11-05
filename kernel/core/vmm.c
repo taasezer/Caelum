@@ -303,11 +303,16 @@ int vmm_unmap(vm_space_t* space, uint64_t vaddr, uint64_t size) {
                 }
             }
             
-            tlb_shootdown(space, curr->vaddr, curr->size);
+            vmo_t* vmo = curr->vmo;
+            vma_t* vma = curr;
+            uint64_t unmap_vaddr = curr->vaddr;
+            size_t unmap_size = curr->size;
             
-            vmo_destroy(curr->vmo);
-            kmem_cache_free(vma_cache, curr);
             spinlock_release(&space->lock);
+            tlb_shootdown(space, unmap_vaddr, unmap_size);
+
+            vmo_destroy(vmo);
+            kmem_cache_free(vma_cache, vma);
             return 0;
         }
         prev = curr;
@@ -361,8 +366,6 @@ int vmm_remap(vm_space_t* space, uint64_t old_vaddr, uint64_t old_size, uint64_t
         }
     }
     
-    tlb_shootdown(space, old_vaddr, old_size);
-    
     curr->vaddr = new_vaddr;
     curr->size = new_size;
     
@@ -398,6 +401,7 @@ int vmm_remap(vm_space_t* space, uint64_t old_vaddr, uint64_t old_size, uint64_t
     space->vma_list = curr;
     
     spinlock_release(&space->lock);
+    tlb_shootdown(space, old_vaddr, old_size);
     return 0;
 }
 
@@ -430,9 +434,8 @@ int vmm_protect(vm_space_t* space, uint64_t vaddr, uint64_t size, uint32_t prot)
                 }
             }
             
-            tlb_shootdown(space, vaddr, size);
-            
             spinlock_release(&space->lock);
+            tlb_shootdown(space, vaddr, size);
             return 0;
         }
         curr = curr->next;
@@ -553,9 +556,8 @@ int page_fault_handler(uint64_t cr2, uint64_t error_code) {
                             __atomic_fetch_add(&space->rss_frames, 1, __ATOMIC_SEQ_CST);
                         }
                         
-                        tlb_shootdown(space, page_vaddr, 4096);
-                        
                         spinlock_release(&space->lock);
+                        tlb_shootdown(space, page_vaddr, 4096);
                         return 0;
                     } else {
                         // Read fault, and parent has it: Map parent read-only
@@ -567,9 +569,8 @@ int page_fault_handler(uint64_t cr2, uint64_t error_code) {
                             __atomic_fetch_add(&space->rss_frames, 1, __ATOMIC_SEQ_CST);
                         }
                         
-                        tlb_shootdown(space, page_vaddr, 4096);
-                        
                         spinlock_release(&space->lock);
+                        tlb_shootdown(space, page_vaddr, 4096);
                         return 0;
                     }
                 } else {
@@ -582,9 +583,8 @@ int page_fault_handler(uint64_t cr2, uint64_t error_code) {
                         __atomic_fetch_add(&space->rss_frames, 1, __ATOMIC_SEQ_CST);
                     }
                     
-                    tlb_shootdown(space, page_vaddr, 4096);
-                    
                     spinlock_release(&space->lock);
+                    tlb_shootdown(space, page_vaddr, 4096);
                     return 0;
                 }
             } else if (curr->vmo->type == VMO_TYPE_PHYSICAL) {
@@ -597,9 +597,8 @@ int page_fault_handler(uint64_t cr2, uint64_t error_code) {
                     __atomic_fetch_add(&space->rss_frames, 1, __ATOMIC_SEQ_CST);
                 }
                 
-                tlb_shootdown(space, page_vaddr, 4096);
-                
                 spinlock_release(&space->lock);
+                tlb_shootdown(space, page_vaddr, 4096);
                 return 0;
             }
             

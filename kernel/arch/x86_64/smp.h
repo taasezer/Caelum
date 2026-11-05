@@ -98,6 +98,8 @@ extern uint32_t online_cpu_count;
 void smp_init(void);
 void ap_main(struct cpu_local_data* cld);
 uint32_t smp_get_current_node(void);
+uint32_t lapic_read(uint32_t reg);
+void lapic_write(uint32_t reg, uint32_t val);
 
 // Phase 48: Get cpu_local_data for current CPU
 static inline struct cpu_local_data* get_cpu_local(void) {

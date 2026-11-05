@@ -39,8 +39,6 @@ void tlb_invalidate_range_local(uint64_t vaddr, size_t size) {
 
 // C handler called by the assembly stub for Vector 253
 void tlb_shootdown_handler(void) {
-    extern void kernel_print(const char* str);
-    kernel_print("[TLB] IPI Ack\n");
     uint64_t current_cr3;
     __asm__ volatile("mov %%cr3, %0" : "=r"(current_cr3));
     
@@ -69,13 +67,22 @@ void tlb_shootdown(vm_space_t* space, uint64_t vaddr, size_t size) {
         return;
     }
     
-    // Acquire the global lock WITH INTERRUPTS ENABLED.
-    // If we spin here, we can still receive and process TLB IPIs from other CPUs.
+    // Save caller's original interrupt state and disable interrupts
+    uint64_t flags = spinlock_irq_save();
+
+    // While waiting for tlb_lock, raise Local APIC TPR to 0xE0 to block
+    // lower-priority interrupts (timer 32, reschedule 34, device IRQs < 224),
+    // and enable interrupts so incoming Vector 253 (priority class 15) can be
+    // serviced if another CPU is currently holding tlb_lock and waiting for our ACK.
+    uint32_t old_tpr = lapic_read(0x80);
+    lapic_write(0x80, 0xE0);
+    __asm__ volatile("sti");
+
     spinlock_acquire(&tlb_lock);
     
-    // Now that we have the lock, disable interrupts so we are not preempted
-    // while broadcasting or waiting for ACKs.
-    uint64_t flags = spinlock_irq_save();
+    // Lock acquired: restore interrupts to disabled and restore previous TPR
+    __asm__ volatile("cli");
+    lapic_write(0x80, old_tpr);
     
     tlb_target_pml4 = space ? space->pml4_phys : 0;
     tlb_target_vaddr = vaddr;
@@ -99,11 +106,11 @@ void tlb_shootdown(vm_space_t* space, uint64_t vaddr, size_t size) {
     else tlb_invalidate_range_local(vaddr, size);
     
     // Wait for all other CPUs to process the IPI
-    while (tlb_ack_count > 0) {
+    while (__atomic_load_n(&tlb_ack_count, __ATOMIC_ACQUIRE) > 0) {
         __asm__ volatile("pause" ::: "memory");
     }
     
-    spinlock_irq_restore(flags);
     spinlock_release(&tlb_lock);
+    spinlock_irq_restore(flags);
 }
 
